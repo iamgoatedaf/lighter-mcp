@@ -213,7 +213,8 @@ def test_install_kit_force_re_runs(tmp_path, monkeypatch):
 
     installer.install_kit(kit, force=True)
     assert len(calls) == 1
-    assert calls[0][1] == kit
+    assert (kit / "scripts/query.py").is_file()
+    assert list(tmp_path.glob("kit-backup-*/kit/scripts/query.py"))
 
 
 def test_install_kit_uses_tarball_when_no_git(tmp_path, monkeypatch):

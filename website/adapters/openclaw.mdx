@@ -40,7 +40,7 @@ runtime.
 | `/funding [symbol]`  | `lighter_market_funding`                                                |
 | `/buy [symbol] [amount]` | preview: `lighter_live_market_order` (no token) → render plan; on `Approve` re-call with `confirmation_id` |
 | `/cancel-all`        | preview → `lighter_live_cancel_all`                                     |
-| `/kill`              | `lighter_live_cancel_all` then `lighter_live_close_all`, both gated     |
+| `/kill`              | `lighter_live_close_all` with `with_cancel_all=true`     |
 
 ## Confirmation rendering pattern
 

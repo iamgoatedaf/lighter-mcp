@@ -7,6 +7,7 @@ the ``require_confirmation`` setting because they move real assets.
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 
 from .confirmations import ConfirmationError
@@ -29,7 +30,6 @@ def _confirmation_envelope(error: ConfirmationError) -> dict[str, Any]:
 
 def register_funds_tools(app: FastMCP, ctx: ServerContext) -> None:
     safety = ctx.safety
-    confirmations = ctx.confirmations
 
     @app.tool(
         name="lighter_funds_withdraw",
@@ -42,7 +42,21 @@ def register_funds_tools(app: FastMCP, ctx: ServerContext) -> None:
     async def lighter_funds_withdraw(input: WithdrawInput) -> Any:
         try:
             safety.require_withdrawals_enabled()
-            safety.check_withdrawal_amount_usd(input.amount)
+            usd = None
+            if ctx.config.funds.max_withdrawal_usd:
+                quote = await ctx.run_kit(
+                    tool="lighter_funds_valuation",
+                    script="orders_read.py",
+                    args=["asset-price", "--symbol", input.asset],
+                )
+                try:
+                    price = Decimal(str(quote["index_price"]))
+                    if not price.is_finite() or price <= 0:
+                        raise ValueError
+                except (KeyError, TypeError, ValueError, InvalidOperation):
+                    raise SafetyError("No valid USD index price for this asset") from None
+                usd = price * Decimal(str(input.amount))
+                safety.check_withdrawal_amount_usd(usd)
         except SafetyError as exc:
             return _safety_envelope(exc)
 
@@ -51,33 +65,20 @@ def register_funds_tools(app: FastMCP, ctx: ServerContext) -> None:
             "asset": input.asset,
             "amount": input.amount,
             "route": input.route,
+            "estimated_usd": str(usd) if usd is not None else None,
             "warning": "Withdrawals are irreversible.",
         }
-        canonical = {k: v for k, v in input.model_dump().items() if k != "confirmation_id"}
-        if input.confirmation_id is None:
-            token, expires_at = confirmations.issue(
-                tool="lighter_funds_withdraw", args=canonical
-            )
-            return {
-                "ok": True,
-                "stage": "preview",
-                "tool": "lighter_funds_withdraw",
-                "plan": plan,
-                "confirmation_id": token,
-                "expires_at": expires_at,
-            }
         try:
-            confirmations.consume(
-                tool="lighter_funds_withdraw",
-                args=canonical,
-                token=input.confirmation_id,
-            )
+            preview = await ctx.confirm_plan("lighter_funds_withdraw", input, plan)
+            if preview is not None:
+                return preview
         except ConfirmationError as exc:
             return _confirmation_envelope(exc)
 
         return await ctx.run_kit(
             tool="lighter_funds_withdraw",
             script="trade.py",
+            account_index=plan["account_index"],
             args=[
                 "funds",
                 "withdraw",
@@ -117,31 +118,17 @@ def register_funds_tools(app: FastMCP, ctx: ServerContext) -> None:
             "from_route": input.from_route,
             "to_route": input.to_route,
         }
-        canonical = {k: v for k, v in input.model_dump().items() if k != "confirmation_id"}
-        if input.confirmation_id is None:
-            token, expires_at = confirmations.issue(
-                tool="lighter_funds_transfer", args=canonical
-            )
-            return {
-                "ok": True,
-                "stage": "preview",
-                "tool": "lighter_funds_transfer",
-                "plan": plan,
-                "confirmation_id": token,
-                "expires_at": expires_at,
-            }
         try:
-            confirmations.consume(
-                tool="lighter_funds_transfer",
-                args=canonical,
-                token=input.confirmation_id,
-            )
+            preview = await ctx.confirm_plan("lighter_funds_transfer", input, plan)
+            if preview is not None:
+                return preview
         except ConfirmationError as exc:
             return _confirmation_envelope(exc)
 
         return await ctx.run_kit(
             tool="lighter_funds_transfer",
             script="trade.py",
+            account_index=plan["account_index"],
             args=[
                 "funds",
                 "transfer",

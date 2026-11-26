@@ -37,7 +37,7 @@ RUN python -m build --wheel --outdir /dist
 # ---------------------------------------------------------------------------
 FROM python:${PYTHON_VERSION}-slim
 
-ARG KIT_REF=main
+ARG KIT_REF=9798b37230d631b4a09a5a28d2436f5405a00992
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -55,8 +55,9 @@ RUN useradd --system --create-home --uid 1001 --shell /usr/sbin/nologin lighter 
  && chown -R lighter:lighter /data /opt/lighter-agent-kit
 
 # Pre-clone the kit so the first call doesn't hit the network. Pin to ${KIT_REF}.
-RUN git clone --depth 1 --branch ${KIT_REF} \
-        https://github.com/elliottech/lighter-agent-kit /opt/lighter-agent-kit \
+RUN git -C /opt/lighter-agent-kit init \
+ && git -C /opt/lighter-agent-kit fetch --depth 1 https://github.com/elliottech/lighter-agent-kit ${KIT_REF} \
+ && git -C /opt/lighter-agent-kit checkout --detach FETCH_HEAD \
  && chown -R lighter:lighter /opt/lighter-agent-kit
 
 # Install the wheel built in stage 1, plus the http transport extra.

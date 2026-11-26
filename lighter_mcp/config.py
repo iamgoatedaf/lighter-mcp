@@ -7,6 +7,7 @@ can flip safety knobs without editing files in CI/agent contexts.
 
 from __future__ import annotations
 
+import math
 import os
 import stat
 import sys
@@ -49,6 +50,46 @@ class FundsConfig:
     require_confirmation: bool = True
 
 
+DEPLOYMENTS = {
+    "core-mainnet": "https://mainnet.zklighter.elliot.ai",
+    "core-testnet": "https://testnet.zklighter.elliot.ai",
+    "rh-mainnet": "https://api.rh.lighter.xyz",
+    "rh-testnet": "https://api.rh-testnet.lighter.xyz",
+}
+
+
+@dataclass(frozen=True)
+class Profile:
+    deployment: str
+    account_index: int
+    api_key_index: int | None
+    private_key_env: str | None
+
+
+def _profiles(raw: object) -> dict[str, Profile]:
+    if not isinstance(raw, dict):
+        raise ConfigError("profiles must be a table")
+    result = {}
+    for name, values in raw.items():
+        if (
+            not isinstance(values, dict)
+            or not isinstance(values.get("deployment"), str)
+            or values["deployment"] not in DEPLOYMENTS
+        ):
+            raise ConfigError(f"profiles.{name}: invalid deployment")
+        account = _coerce_int(values.get("account_index"), name, -1)
+        key = values.get("api_key_index")
+        env = values.get("private_key_env")
+        if account < 0 or ((key is None) != (env is None)):
+            raise ConfigError(f"profiles.{name}: specify account_index and pair key settings")
+        if key is not None and (
+            _coerce_int(key, name) < 0 or not isinstance(env, str) or not env.isidentifier()
+        ):
+            raise ConfigError(f"profiles.{name}: invalid API key settings")
+        result[name] = Profile(values["deployment"], account, key, env)
+    return result
+
+
 @dataclass(frozen=True)
 class Config:
     mode: Mode = "readonly"
@@ -60,6 +101,7 @@ class Config:
     live: LiveConfig = field(default_factory=LiveConfig)
     funds: FundsConfig = field(default_factory=FundsConfig)
     source_path: Path | None = None
+    profiles: dict[str, Profile] = field(default_factory=dict)
 
     def kit_script(self, name: str) -> Path:
         return self.kit_path / "scripts" / name
@@ -78,9 +120,7 @@ def _coerce_mode(raw: object, source: str) -> Mode:
     if raw is None:
         return "readonly"
     if not isinstance(raw, str) or raw not in VALID_MODES:
-        raise ConfigError(
-            f"{source}: mode must be one of {VALID_MODES}, got {raw!r}"
-        )
+        raise ConfigError(f"{source}: mode must be one of {VALID_MODES}, got {raw!r}")
     return raw  # type: ignore[return-value]
 
 
@@ -97,6 +137,8 @@ def _coerce_float(raw: object, source: str, default: float = 0.0) -> float:
         return default
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         raise ConfigError(f"{source}: expected a number, got {raw!r}")
+    if not math.isfinite(raw) or raw < 0:
+        raise ConfigError(f"{source}: expected a finite non-negative number")
     return float(raw)
 
 
@@ -125,11 +167,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         3. ``~/.lighter/lighter-mcp/config.toml``.
         4. Built-in defaults (readonly mode, kit_path=cwd).
     """
-    candidate = (
-        path
-        or os.environ.get("LIGHTER_MCP_CONFIG")
-        or "~/.lighter/lighter-mcp/config.toml"
-    )
+    candidate = path or os.environ.get("LIGHTER_MCP_CONFIG") or "~/.lighter/lighter-mcp/config.toml"
     cfg_path = _expand(str(candidate))
     raw: dict[str, object] = {}
     source_path: Path | None = None
@@ -173,14 +211,14 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         default=DEFAULT_CONFIRMATION_TTL_S,
     )
 
-    host_raw = raw.get("host") or os.environ.get("LIGHTER_HOST") or "https://mainnet.zklighter.elliot.ai"
+    host_raw = (
+        raw.get("host") or os.environ.get("LIGHTER_HOST") or "https://mainnet.zklighter.elliot.ai"
+    )
     if not isinstance(host_raw, str):
         raise ConfigError("config.host must be a string URL")
     parsed_host = urlparse(host_raw)
     if parsed_host.scheme not in ("http", "https") or not parsed_host.netloc:
-        raise ConfigError(
-            f"config.host must be an http(s) URL with a hostname, got {host_raw!r}"
-        )
+        raise ConfigError(f"config.host must be an http(s) URL with a hostname, got {host_raw!r}")
 
     python_executable = raw.get("python_executable")
     if python_executable is not None and not isinstance(python_executable, str):
@@ -232,4 +270,5 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         live=live,
         funds=funds,
         source_path=source_path,
+        profiles=_profiles(raw.get("profiles", {})),
     )

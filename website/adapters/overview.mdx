@@ -32,7 +32,7 @@ truth for prompts is therefore versioned once and inherited everywhere.
 | -------------------- | ------------ |
 | `/lighter-status`    | Active mode, daily-notional remaining, equity, open orders. |
 | `/lighter-positions` | Positions with entry / mark / PnL / liq distance. |
-| `/lighter-kill`      | Panic close: `cancel_all` + `close_all`, two-step confirm with the literal word `confirm`. |
+| `/lighter-kill`      | Panic close: `close_all(with_cancel_all=true)`, two-step confirm with the literal word `confirm`. |
 | `/lighter-paper`     | Switch active mode to paper. Prompts before editing config. |
 | `/lighter-audit`     | Tail the audit log with filters (last N hours, only failures, by tool). |
 

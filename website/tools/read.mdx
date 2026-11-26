@@ -494,3 +494,9 @@ returned by the kit; for deep paging, drive
 - [Error envelope](/reference/error-envelope) — uniform shape every read failure collapses into.
 - [Diagnostics](/tools/diagnostics) — `lighter_health` for a single-call health snapshot.
 - [Audit log](/reference/audit-log) — how each call is recorded.
+
+## Account snapshots, order tracking and execution estimates
+
+- `lighter_account_snapshot` accepts an optional list of named profiles. Each account includes its host, index, equity, available balance, positions and active orders. An account without read credentials can still return public balances and positions.
+- `lighter_order_status` accepts a client order index, optional symbol, optional profile and a continuation cursor. It reports the exchange status, filled base and quote amounts, average fill price, remaining size and exchange update time. An unobserved order has no confirmed outcome.
+- `lighter_market_quote` walks the requested side of the order book and returns visible coverage, expected average price, slippage in basis points and the local UTC receipt time. Supply an effective taker fee in basis points for market-specific pricing. Otherwise it estimates fees from the account tier when available.

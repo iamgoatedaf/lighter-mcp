@@ -128,13 +128,13 @@ class OrdersOpenInput(BaseModel):
 
 class PaperOrderMarketInput(_SymbolMixin):
     side: Side
-    amount: float = Field(..., gt=0, description="Base-asset amount.")
+    amount: float = Field(..., gt=0, allow_inf_nan=False, description="Base-asset amount.")
 
 
 class PaperOrderIocInput(_SymbolMixin):
     side: Side
-    amount: float = Field(..., gt=0)
-    price: float = Field(..., gt=0, description="Limit price for IOC.")
+    amount: float = Field(..., gt=0, allow_inf_nan=False)
+    price: float = Field(..., gt=0, allow_inf_nan=False, description="Limit price for IOC.")
 
 
 class PaperPositionsInput(BaseModel):
@@ -227,8 +227,8 @@ _CONF_DESCR = (
 
 class LimitOrderInput(_SymbolMixin):
     side: Side
-    amount: float = Field(..., gt=0)
-    price: float = Field(..., gt=0)
+    amount: float = Field(..., gt=0, allow_inf_nan=False)
+    price: float = Field(..., gt=0, allow_inf_nan=False)
     reduce_only: bool = False
     post_only: bool = False
     confirmation_id: str | None = Field(default=None, description=_CONF_DESCR)
@@ -236,7 +236,7 @@ class LimitOrderInput(_SymbolMixin):
 
 class MarketOrderInput(_SymbolMixin):
     side: Side
-    amount: float = Field(..., gt=0)
+    amount: float = Field(..., gt=0, allow_inf_nan=False)
     slippage: float | None = Field(
         default=None,
         ge=0,
@@ -248,8 +248,8 @@ class MarketOrderInput(_SymbolMixin):
 
 class ModifyOrderInput(_SymbolMixin):
     order_index: int
-    price: float = Field(..., gt=0)
-    amount: float = Field(..., gt=0)
+    price: float = Field(..., gt=0, allow_inf_nan=False)
+    amount: float = Field(..., gt=0, allow_inf_nan=False)
     confirmation_id: str | None = Field(default=None, description=_CONF_DESCR)
 
 
@@ -274,14 +274,14 @@ class SetLeverageInput(_SymbolMixin):
 
 
 class AdjustMarginInput(_SymbolMixin):
-    amount: float = Field(..., gt=0)
+    amount: float = Field(..., gt=0, allow_inf_nan=False)
     direction: Literal["add", "remove"]
     confirmation_id: str | None = Field(default=None, description=_CONF_DESCR)
 
 
 class WithdrawInput(BaseModel):
     asset: str = Field(..., description="Asset symbol, e.g. USDC, ETH.")
-    amount: float = Field(..., gt=0)
+    amount: float = Field(..., gt=0, allow_inf_nan=False)
     route: Literal["perp", "spot"] = "perp"
     confirmation_id: str | None = Field(default=None, description=_CONF_DESCR)
 
@@ -293,7 +293,7 @@ class WithdrawInput(BaseModel):
 
 class TransferInput(BaseModel):
     asset: str
-    amount: float = Field(..., gt=0)
+    amount: float = Field(..., gt=0, allow_inf_nan=False)
     from_route: Literal["perp", "spot"]
     to_route: Literal["perp", "spot"]
     confirmation_id: str | None = Field(default=None, description=_CONF_DESCR)
@@ -315,3 +315,27 @@ class ConfirmInput(BaseModel):
             "explicitly include it to authorize execution."
         ),
     )
+
+
+class SnapshotInput(BaseModel):
+    profiles: list[str] | None = Field(default=None, min_length=1, description="Named profiles. Omit for the active account.")
+
+
+class OrderStatusInput(BaseModel):
+    client_order_index: int = Field(gt=0, allow_inf_nan=False)
+    symbol: str | None = None
+    cursor: str | None = None
+    profile: str | None = None
+
+    @field_validator("symbol")
+    @classmethod
+    def _norm(cls, value):
+        return _validate_optional_symbol(value)
+
+
+class QuoteInput(_SymbolMixin):
+    side: Literal["buy", "sell"]
+    amount: float = Field(gt=0, allow_inf_nan=False)
+    depth: int = Field(default=100, ge=1, le=250)
+    taker_fee_bps: float | None = Field(default=None, ge=0, le=10000, allow_inf_nan=False,
+        description="Known effective taker fee for this account and market, in basis points.")

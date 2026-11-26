@@ -1,7 +1,7 @@
 """Shared pytest fixtures.
 
 Tests that need the actual `lighter-agent-kit` checkout consume the
-``kit_path`` fixture below. Resolution order:
+``real_kit_path`` fixture below. Resolution order:
 
 1. ``$LIGHTER_KIT_PATH`` env var (preferred for CI / contributors).
 2. ``~/lighter-agent-kit`` (common dev layout).
@@ -28,7 +28,7 @@ def _resolve_kit_path() -> Path | None:
 
 
 @pytest.fixture(scope="session")
-def kit_path() -> Path:
+def real_kit_path() -> Path:
     p = _resolve_kit_path()
     if p is None or not p.is_dir():
         pytest.skip(
@@ -36,3 +36,9 @@ def kit_path() -> Path:
             "kit at ~/lighter-agent-kit to run kit-dependent tests."
         )
     return p
+
+
+@pytest.fixture(scope="session")
+def kit_path(tmp_path_factory) -> Path:
+    """Catalog and mocked safety tests only need a directory."""
+    return tmp_path_factory.mktemp("kit-layout")

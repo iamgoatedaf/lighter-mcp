@@ -4,7 +4,16 @@ All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.1] — release candidate
+
+- Constrain the MCP SDK to its compatible 1.x API and test the installed wheel over stdio.
+- Install the pinned Kit separately from user data and preserve previous checkouts.
+- Bind write previews to the effective host and account. Reserve live order notional before submission and look up ambiguous submissions by client order index.
+- Value withdrawal caps with the deployment's asset index and parse nested market prices.
+- Add execution quotes, named account snapshots and order tracking with cursor continuation.
+- Use all-market open orders for account status and a single confirmed batch for the kill command.
+
+## Earlier changes
 
 ### Added
 

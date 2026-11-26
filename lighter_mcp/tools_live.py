@@ -13,9 +13,11 @@ to the user and re-issue the call with the token.
 
 from __future__ import annotations
 
+import secrets
 from typing import TYPE_CHECKING, Any
 
 from .confirmations import ConfirmationError
+from .price_watcher import market_prices
 from .runner import RunnerError
 from .safety import SafetyError
 from .schemas import (
@@ -43,23 +45,6 @@ def _confirmation_envelope(error: ConfirmationError) -> dict[str, Any]:
     return {"ok": False, "error": str(error), "category": "confirmation"}
 
 
-def _preview_envelope(
-    *, tool: str, plan: dict[str, Any], confirmation_id: str, expires_at: float
-) -> dict[str, Any]:
-    return {
-        "ok": True,
-        "stage": "preview",
-        "tool": tool,
-        "plan": plan,
-        "confirmation_id": confirmation_id,
-        "expires_at": expires_at,
-        "next": (
-            "Show this plan to the user. To execute, call the same tool with the "
-            "same arguments and confirmation_id set to the value above."
-        ),
-    }
-
-
 async def _estimate_notional_usd(
     ctx: ServerContext, *, symbol: str, amount: float, price_hint: float | None
 ) -> float | None:
@@ -75,41 +60,67 @@ async def _estimate_notional_usd(
         result = await ctx.runner.run("query.py", ["market", "stats", "--symbol", symbol])
     except RunnerError:
         return None
-    data = result.data
-    candidates = data if isinstance(data, list) else [data]
-    for entry in candidates:
-        if not isinstance(entry, dict):
-            continue
-        for key in ("last_trade_price", "mark_price", "index_price", "price"):
-            value = entry.get(key)
-            if isinstance(value, (int, float)) and value > 0:
-                return abs(amount * float(value))
-    return None
+    price = market_prices(result.data).get(symbol)
+    return amount * price if price is not None else None
 
 
 def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
     safety = ctx.safety
-    confirmations = ctx.confirmations
     require_confirmation = ctx.config.live.require_confirmation
 
-    def _maybe_preview(
-        *, tool: str, args_dict: dict[str, Any], confirmation_id: str | None, plan: dict[str, Any]
-    ) -> dict[str, Any] | None:
-        """Return a preview envelope if confirmation is required and missing.
-
-        Otherwise validate the supplied confirmation_id (raising ConfirmationError
-        on mismatch) and return None to signal the caller may proceed.
-        """
-        canonical = {k: v for k, v in args_dict.items() if k != "confirmation_id"}
-        if not require_confirmation:
-            return None
-        if confirmation_id is None:
-            token, expires_at = confirmations.issue(tool=tool, args=canonical)
-            return _preview_envelope(
-                tool=tool, plan=plan, confirmation_id=token, expires_at=expires_at
-            )
-        confirmations.consume(tool=tool, args=canonical, token=confirmation_id)
-        return None
+    async def submit(tool: str, args: list[str], notional: float, plan: dict) -> dict:
+        symbol = plan["symbol"]
+        modifying = args[1] == "modify"
+        if modifying:
+            index = plan["order_index"]
+        else:
+            index = secrets.randbelow(2**47 - 1) + 1
+            args.extend(["--client_order_index", str(index)])
+        try:
+            target = plan if "account_index" in plan else await ctx.trade_target()
+        except ConfirmationError as exc:
+            return _confirmation_envelope(exc)
+        account = target["account_index"]
+        details = {
+            "tool": tool,
+            "symbol": symbol,
+            "client_order_index": index,
+            "host": ctx.config.host,
+            "account_index": account,
+        }
+        try:
+            key = safety.reserve_order(notional, details)
+        except SafetyError as exc:
+            return _safety_envelope(exc)
+        result = await ctx.run_kit(tool=tool, script="trade.py", args=args, account_index=account)
+        if (
+            isinstance(result, dict)
+            and result.get("status") == "submitted"
+            and "error" not in result
+        ):
+            safety.settle_order(key)
+            return result
+        if isinstance(result, dict) and result.get("not_started"):
+            safety.settle_order(key, release=True)
+            return result
+        # A timeout or malformed reply may follow a successful submission.
+        # Keep the reservation and query the exchange using the preassigned ID.
+        lookup = await ctx.run_kit(
+            tool="lighter_order_status",
+            script="orders_read.py",
+            args=["lookup", "--symbol", symbol, "--index", str(index)],
+            account_index=account,
+        )
+        found = isinstance(lookup, dict) and isinstance(lookup.get("order"), dict)
+        if found and not modifying:
+            safety.settle_order(key)
+        return {
+            **details,
+            "submission_status": "observed" if found and not modifying else "unknown",
+            "submission_error": result,
+            "exchange_observation": lookup,
+            "retry_safe": False,
+        }
 
     # ------------------------------------------------------------------
     # order limit
@@ -143,11 +154,8 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
             "post_only": input.post_only,
         }
         try:
-            preview = _maybe_preview(
-                tool="lighter_live_limit_order",
-                args_dict=input.model_dump(),
-                confirmation_id=input.confirmation_id,
-                plan=plan,
+            preview = await ctx.confirm_plan(
+                "lighter_live_limit_order", input, plan, required=require_confirmation
             )
         except ConfirmationError as exc:
             return _confirmation_envelope(exc)
@@ -169,12 +177,7 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
             argv.append("--reduce_only")
         if input.post_only:
             argv.append("--post_only")
-        result = await ctx.run_kit(
-            tool="lighter_live_limit_order", script="trade.py", args=argv
-        )
-        if isinstance(result, dict) and "error" not in result:
-            safety.record_executed_notional(notional)
-        return result
+        return await submit("lighter_live_limit_order", argv, notional, plan)
 
     # ------------------------------------------------------------------
     # order market
@@ -220,11 +223,8 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
             "estimated_notional_usd": notional,
         }
         try:
-            preview = _maybe_preview(
-                tool="lighter_live_market_order",
-                args_dict=input.model_dump(),
-                confirmation_id=input.confirmation_id,
-                plan=plan,
+            preview = await ctx.confirm_plan(
+                "lighter_live_market_order", input, plan, required=require_confirmation
             )
         except ConfirmationError as exc:
             return _confirmation_envelope(exc)
@@ -242,12 +242,7 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
         ]
         if input.slippage is not None:
             argv += ["--slippage", str(input.slippage)]
-        result = await ctx.run_kit(
-            tool="lighter_live_market_order", script="trade.py", args=argv
-        )
-        if isinstance(result, dict) and "error" not in result:
-            safety.record_executed_notional(notional)
-        return result
+        return await submit("lighter_live_market_order", argv, notional, plan)
 
     # ------------------------------------------------------------------
     # order modify
@@ -280,21 +275,17 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
             "estimated_notional_usd": notional,
         }
         try:
-            preview = _maybe_preview(
-                tool="lighter_live_modify_order",
-                args_dict=input.model_dump(),
-                confirmation_id=input.confirmation_id,
-                plan=plan,
+            preview = await ctx.confirm_plan(
+                "lighter_live_modify_order", input, plan, required=require_confirmation
             )
         except ConfirmationError as exc:
             return _confirmation_envelope(exc)
         if preview is not None:
             return preview
 
-        result = await ctx.run_kit(
-            tool="lighter_live_modify_order",
-            script="trade.py",
-            args=[
+        return await submit(
+            "lighter_live_modify_order",
+            [
                 "order",
                 "modify",
                 input.symbol,
@@ -305,10 +296,9 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
                 "--amount",
                 str(input.amount),
             ],
+            notional,
+            plan,
         )
-        if isinstance(result, dict) and "error" not in result:
-            safety.record_executed_notional(notional)
-        return result
 
     # ------------------------------------------------------------------
     # order cancel (single)
@@ -354,11 +344,8 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
             "warning": "TP/SL bracket orders will also be cancelled.",
         }
         try:
-            preview = _maybe_preview(
-                tool="lighter_live_cancel_all",
-                args_dict=input.model_dump(),
-                confirmation_id=input.confirmation_id,
-                plan=plan,
+            preview = await ctx.confirm_plan(
+                "lighter_live_cancel_all", input, plan, required=require_confirmation
             )
         except ConfirmationError as exc:
             return _confirmation_envelope(exc)
@@ -369,6 +356,7 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
             tool="lighter_live_cancel_all",
             script="trade.py",
             args=["order", "cancel_all"],
+            account_index=plan.get("account_index"),
         )
 
     # ------------------------------------------------------------------
@@ -393,27 +381,32 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
             preview_argv += ["--slippage", str(input.slippage)]
         if input.with_cancel_all:
             preview_argv.append("--with_cancel_all")
+        try:
+            target = await ctx.trade_target()
+        except ConfirmationError as exc:
+            return _confirmation_envelope(exc)
         kit_preview = await ctx.run_kit(
             tool="lighter_live_close_all_preview",
             script="trade.py",
             args=preview_argv,
+            account_index=target["account_index"],
         )
-        if isinstance(kit_preview, dict) and "error" in kit_preview and "preview" not in kit_preview:
-            return kit_preview
+        if (
+            not isinstance(kit_preview, dict)
+            or kit_preview.get("preview") is not True
+            or not isinstance(kit_preview.get("would_close"), list)
+        ):
+            return {"error": "Kit close-all preview unavailable", "details": kit_preview}
 
         plan = {
             "action": "close_all_positions",
             "with_cancel_all": input.with_cancel_all,
             "slippage": input.slippage if input.slippage is not None else 0.01,
             "kit_preview": kit_preview,
+            **target,
         }
         try:
-            preview = _maybe_preview(
-                tool="lighter_live_close_all",
-                args_dict=input.model_dump(),
-                confirmation_id=input.confirmation_id,
-                plan=plan,
-            )
+            preview = await ctx.confirm_plan("lighter_live_close_all", input, plan)
         except ConfirmationError as exc:
             return _confirmation_envelope(exc)
         if preview is not None:
@@ -425,7 +418,10 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
         if input.with_cancel_all:
             argv.append("--with_cancel_all")
         return await ctx.run_kit(
-            tool="lighter_live_close_all", script="trade.py", args=argv
+            tool="lighter_live_close_all",
+            script="trade.py",
+            args=argv,
+            account_index=plan.get("account_index"),
         )
 
     # ------------------------------------------------------------------
@@ -450,11 +446,8 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
             "margin_mode": input.margin_mode or "cross",
         }
         try:
-            preview = _maybe_preview(
-                tool="lighter_live_set_leverage",
-                args_dict=input.model_dump(),
-                confirmation_id=input.confirmation_id,
-                plan=plan,
+            preview = await ctx.confirm_plan(
+                "lighter_live_set_leverage", input, plan, required=require_confirmation
             )
         except ConfirmationError as exc:
             return _confirmation_envelope(exc)
@@ -471,7 +464,10 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
         if input.margin_mode:
             argv += ["--margin_mode", input.margin_mode]
         return await ctx.run_kit(
-            tool="lighter_live_set_leverage", script="trade.py", args=argv
+            tool="lighter_live_set_leverage",
+            script="trade.py",
+            args=argv,
+            account_index=plan.get("account_index"),
         )
 
     # ------------------------------------------------------------------
@@ -480,8 +476,7 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
     @app.tool(
         name="lighter_live_adjust_margin",
         description=(
-            "Add or remove isolated margin collateral for a perp market. "
-            "Confirmation required."
+            "Add or remove isolated margin collateral for a perp market. Confirmation required."
         ),
     )
     async def lighter_live_adjust_margin(input: AdjustMarginInput) -> Any:
@@ -498,11 +493,8 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
             "direction": input.direction,
         }
         try:
-            preview = _maybe_preview(
-                tool="lighter_live_adjust_margin",
-                args_dict=input.model_dump(),
-                confirmation_id=input.confirmation_id,
-                plan=plan,
+            preview = await ctx.confirm_plan(
+                "lighter_live_adjust_margin", input, plan, required=require_confirmation
             )
         except ConfirmationError as exc:
             return _confirmation_envelope(exc)
@@ -511,6 +503,7 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
 
         return await ctx.run_kit(
             tool="lighter_live_adjust_margin",
+            account_index=plan.get("account_index"),
             script="trade.py",
             args=[
                 "position",

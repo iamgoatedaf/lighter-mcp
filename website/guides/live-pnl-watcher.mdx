@@ -32,7 +32,7 @@ guide ships both as drop-in shell scripts in
     ```bash
     pipx install lighter-mcp && lighter-mcp init
     ```
-    This sets up the kit at `~/.lighter/lighter-agent-kit` and writes
+    This sets up the kit at `~/.lighter/lighter-mcp/kit` and writes
     `kit_path` into `~/.lighter/lighter-mcp/config.toml` so the scripts
     here can find it without further setup.
   </Step>
@@ -46,7 +46,7 @@ guide ships both as drop-in shell scripts in
     ```
     or directly:
     ```bash
-    cd ~/.lighter/lighter-agent-kit
+    cd ~/.lighter/lighter-mcp/kit
     .venv/bin/python scripts/paper.py init --collateral 100000 --tier premium_7
     ```
   </Step>

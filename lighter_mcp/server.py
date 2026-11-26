@@ -14,17 +14,19 @@ import sys
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+from pydantic import BaseModel
 
 from . import __version__
 from .audit import AuditLog
-from .config import Config, ConfigError, load_config
-from .confirmations import ConfirmationStore
+from .config import Config, ConfigError, Profile, load_config
+from .confirmations import ConfirmationError, ConfirmationStore
 from .runner import KitRunner, RunnerError
 from .safety import Safety
 from .tools_funds import register_funds_tools
 from .tools_live import register_live_tools
 from .tools_paper import register_paper_tools
 from .tools_read import register_read_tools
+from .tools_workflows import register_workflows
 
 # ---------------------------------------------------------------------------
 # App factory
@@ -43,12 +45,51 @@ class ServerContext:
         self.safety = Safety(config, daily_state_path=daily_state)
         self.confirmations = ConfirmationStore(ttl_s=config.confirmation_ttl_s)
 
+    async def trade_target(self) -> dict:
+        try:
+            result = await self.runner.run("query.py", ["auth", "status"])
+            account = result.data.get("account_index") if isinstance(result.data, dict) else None
+        except RunnerError:
+            account = None
+        if type(account) is not int or account < 0:
+            raise ConfirmationError("Cannot resolve the trading account. Check Kit credentials.")
+        return {"host": self.config.host, "account_index": account}
+
+    async def confirm_plan(
+        self, tool: str, inputs: BaseModel, plan: dict, *, required: bool = True
+    ) -> dict | None:
+        if not required:
+            return None
+        if "account_index" not in plan:
+            plan.update(await self.trade_target())
+        canonical = {
+            **inputs.model_dump(exclude={"confirmation_id"}),
+            "host": plan["host"],
+            "account_index": plan["account_index"],
+        }
+        if "kit_preview" in plan:
+            canonical["would_close"] = plan["kit_preview"]["would_close"]
+        if inputs.confirmation_id is None:
+            token, expiry = self.confirmations.issue(tool=tool, args=canonical)
+            return {
+                "ok": True,
+                "stage": "preview",
+                "tool": tool,
+                "plan": plan,
+                "confirmation_id": token,
+                "expires_at": expiry,
+            }
+        self.confirmations.consume(tool=tool, args=canonical, token=inputs.confirmation_id)
+        return None
+
     async def run_kit(
         self,
         *,
         tool: str,
         script: str,
         args: list[str],
+        profile: Profile | None = None,
+        account_index: int | None = None,
     ) -> dict[str, Any] | list[Any]:
         """Run a kit script with full audit envelope.
 
@@ -57,7 +98,9 @@ class ServerContext:
         structured content rather than raising.
         """
         try:
-            result = await self.runner.run(script, args)
+            result = await self.runner.run(
+                script, args, profile=profile, account_index=account_index
+            )
         except RunnerError as exc:
             self.audit.append(
                 tool=tool,
@@ -149,6 +192,7 @@ def build_app(config: Config) -> tuple[FastMCP, ServerContext]:
     # Tool families registered by mode. Read-only tools are always present;
     # higher-risk families are gated and added only when the mode allows.
     register_read_tools(app, ctx)
+    register_workflows(app, ctx)
     if ctx.config.mode in ("paper", "live", "funds"):
         register_paper_tools(app, ctx)
     if ctx.config.mode in ("live", "funds"):
@@ -222,10 +266,7 @@ def _build_argparser() -> argparse.ArgumentParser:
     )
     watch.add_argument(
         "--alerts",
-        help=(
-            "Path to a TOML alerts file. Defaults to "
-            "~/.lighter/lighter-mcp/price-alerts.toml."
-        ),
+        help=("Path to a TOML alerts file. Defaults to ~/.lighter/lighter-mcp/price-alerts.toml."),
     )
     watch.add_argument(
         "--once",
@@ -292,9 +333,7 @@ def main(argv: list[str] | None = None) -> int:
                 "Install with: pip install 'lighter-mcp[http]'"
             )
             return 2
-        run_http(
-            app, host=args.host, port=args.port, allow_remote=args.allow_remote
-        )
+        run_http(app, host=args.host, port=args.port, allow_remote=args.allow_remote)
         return 0
 
     parser.error(f"unknown command: {args.command}")

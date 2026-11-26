@@ -41,7 +41,7 @@ pipx install lighter-mcp && lighter-mcp init
 
 <Steps>
   <Step title="Install the kit">
-    Clones `lighter-agent-kit` into `~/.lighter/lighter-agent-kit`. If
+    Clones `lighter-agent-kit` into `~/.lighter/lighter-mcp/kit`. If
     `git` is missing, falls back to a tarball download over HTTPS — no
     extra binaries required on the host.
   </Step>
@@ -79,10 +79,10 @@ uvx lighter-mcp init
 ```
 
 ```bash Docker (GHCR)
-docker pull ghcr.io/iamgoatedaf/lighter-mcp:0.1.0
+docker pull ghcr.io/iamgoatedaf/lighter-mcp:0.1.1
 docker run --rm -it -v ~/.lighter:/data \
-    ghcr.io/iamgoatedaf/lighter-mcp:0.1.0 \
-    lighter-mcp init --no-scaffolds
+    ghcr.io/iamgoatedaf/lighter-mcp:0.1.1 \
+    init --no-scaffolds
 ```
 
 ```bash From source (development)

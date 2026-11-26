@@ -51,7 +51,7 @@ pipx install lighter-mcp && lighter-mcp init
 ```
 
 `lighter-mcp init` clones the upstream `lighter-agent-kit` into
-`~/.lighter/lighter-agent-kit`, writes a default **readonly** config to
+`~/.lighter/lighter-mcp/kit`, writes a default **readonly** config to
 `~/.lighter/lighter-mcp/config.toml`, and auto-wires every MCP-capable
 agent it finds locally — Cursor, Claude Code, Claude Desktop, Codex —
 including slash-commands, the `lighter-trader` sub-agent, and the
@@ -81,10 +81,10 @@ config can point at a stable executable path.
 <summary><b>Docker (GHCR)</b></summary>
 
 ```bash
-docker pull ghcr.io/iamgoatedaf/lighter-mcp:0.1.0
+docker pull ghcr.io/iamgoatedaf/lighter-mcp:0.1.1
 docker run --rm -it -v ~/.lighter:/data \
-    ghcr.io/iamgoatedaf/lighter-mcp:0.1.0 \
-    lighter-mcp init --no-scaffolds
+    ghcr.io/iamgoatedaf/lighter-mcp:0.1.1 \
+    init --no-scaffolds
 ```
 
 The image ships with the kit pre-cloned at `/opt/lighter-agent-kit` and
@@ -110,14 +110,24 @@ After any path above, `lighter-mcp doctor` should print a green health envelope.
 
 | Mode      | Reads | Paper trading | Live trading | Transfers / Withdrawals | Tools |
 |-----------|:-----:|:-------------:|:------------:|:-----------------------:|:-----:|
-| readonly  | ✅    | —             | —            | —                       | 18    |
-| paper     | ✅    | ✅            | —            | —                       | 29    |
-| live      | ✅    | ✅            | gated        | —                       | 37    |
-| funds     | ✅    | ✅            | gated        | gated                   | 39    |
+| readonly  | ✅    | —             | —            | —                       | 21    |
+| paper     | ✅    | ✅            | —            | —                       | 32    |
+| live      | ✅    | ✅            | gated        | —                       | 40    |
+| funds     | ✅    | ✅            | gated        | gated                   | 42    |
 
 `live` and `funds` additionally require explicit `[live]` / `[funds]`
 config blocks with allowlists, notional caps, leverage caps, and
 confirmation flags. See [`docs/configuration.md`](docs/configuration.md).
+
+### Read-only workflows
+
+| Tool | Example request |
+| --- | --- |
+| `lighter_order_status` | “What filled on client order 123?” Returns exchange status, filled amount, average execution price, remainder and update time. Continue with the returned cursor for older orders. |
+| `lighter_account_snapshot` | “Show my Core and RH accounts.” Returns equity, free collateral, positions and open orders for the selected profiles. |
+| `lighter_market_quote` | “Estimate a market buy of 0.1 BTC.” Reports visible coverage, average price, slippage from the best level, fee estimate and book receipt time. |
+
+Configure named profiles in the [configuration reference](docs/configuration.md#named-accounts-for-read-only-tools). The quote uses the account tier when available. Pass the known effective `taker_fee_bps` for market-specific pricing. An unknown fee is returned as null.
 
 ## Slash commands and sub-agent (Cursor / Claude Code / Codex)
 
@@ -127,7 +137,7 @@ The adapters ship a pre-built UI layer driven by the same MCP tools:
 |----------------------|--------------|
 | `/lighter-status`    | Active mode, daily-notional remaining, equity, open orders. |
 | `/lighter-positions` | Positions with entry / mark / PnL / liq distance. |
-| `/lighter-kill`      | Panic close: `cancel_all` + `close_all`, two-step confirm with the literal word `confirm`. |
+| `/lighter-kill`      | Panic close: `close_all(with_cancel_all=true)`, two-step confirm with the literal word `confirm`. |
 | `/lighter-paper`     | Switch active mode to paper. Prompts before editing config. |
 | `/lighter-audit`     | Tail the audit log with filters (last N hours, only failures, by tool). |
 
@@ -201,10 +211,7 @@ for the contribution workflow and the bar for changes that touch
 
 ## Compatibility notes
 
-- Tested against `lighter-agent-kit` as of April 2026. The wrapper relies
-  on the kit's `query.py` / `trade.py` / `paper.py` script entry points
-  and their JSON stdout contracts — pin to a known-good kit commit if
-  you fork.
+- The installer pins Agent Kit to `9798b37`. On macOS/Linux, credentials and paper state stay in `~/.lighter/lighter-agent-kit`. Existing installations can keep their configured Kit path.
 - Python ≥ 3.10. Built and tested on macOS and Ubuntu; Windows works for
   the server itself, but the per-platform adapters use symlinks — run
   [`adapters/_shared/sync.sh`](adapters/_shared/sync.sh) to materialize
@@ -212,7 +219,7 @@ for the contribution workflow and the bar for changes that touch
 
 ## Project status
 
-**Alpha (`0.1.0`).** Tool surface is stable enough to use, but expect
+**Alpha (`0.1.1`).** Tool surface is stable enough to use, but expect
 schema-level breaking changes between minor versions until `1.0`. See
 [`CHANGELOG.md`](CHANGELOG.md).
 

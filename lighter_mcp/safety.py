@@ -12,12 +12,17 @@ log so caps survive restarts.
 from __future__ import annotations
 
 import json
+import math
 import os
+import shutil
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
+
+from filelock import FileLock
 
 from .config import Config
 
@@ -30,6 +35,7 @@ class SafetyError(RuntimeError):
 class _DailyState:
     day: str
     notional_usd: float
+    pending: dict[str, dict] = field(default_factory=dict)
 
 
 class DailyNotional:
@@ -38,7 +44,7 @@ class DailyNotional:
     def __init__(self, path: str | os.PathLike[str]) -> None:
         self._path = Path(path).expanduser()
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._state = self._load()
+        self._lock = FileLock(str(self._path) + ".lock")
 
     def _today(self) -> str:
         return datetime.now(timezone.utc).date().isoformat()
@@ -47,28 +53,30 @@ class DailyNotional:
         if self._path.is_file():
             try:
                 raw = json.loads(self._path.read_text())
-                if raw.get("day") == self._today():
-                    return _DailyState(day=raw["day"], notional_usd=float(raw["notional_usd"]))
-            except (json.JSONDecodeError, KeyError, TypeError, ValueError):
-                # Corrupt or partial file from a prior crash. We deliberately do
-                # NOT silently reset to zero — that would mask a state loss and
-                # let the agent burn through a fresh daily budget. Rename the
-                # bad file aside and conservatively return cap-exhausted state
-                # for today so the caller has to investigate.
-                quarantine = self._path.with_suffix(self._path.suffix + ".corrupt")
-                try:
-                    self._path.replace(quarantine)
-                except OSError:
-                    pass
-                return _DailyState(day=self._today(), notional_usd=float("inf"))
+                day = datetime.strptime(raw["day"], "%Y-%m-%d").date().isoformat()
+                used = float(raw["notional_usd"])
+                if math.isnan(used) or used < 0:
+                    raise ValueError("invalid daily notional")
+                pending = raw.get("pending", {})
+                if not isinstance(pending, dict) or not all(
+                    isinstance(row, dict) for row in pending.values()
+                ):
+                    raise ValueError("invalid pending submissions")
+                if day == self._today():
+                    return _DailyState(day, used, pending)
+            except (KeyError, TypeError, ValueError):
+                shutil.copyfile(self._path, str(self._path) + ".corrupt")
+                state = _DailyState(self._today(), float("inf"))
+                self._persist(state)
+                return state
         return _DailyState(day=self._today(), notional_usd=0.0)
 
-    def _persist(self) -> None:
+    def _persist(self, state: _DailyState) -> None:
         # Atomic write: tempfile in the same directory, fsync, then rename.
         # An os-level kill between any of these steps leaves the previous
         # file intact rather than truncated.
         payload = json.dumps(
-            {"day": self._state.day, "notional_usd": self._state.notional_usd}
+            {"day": state.day, "notional_usd": state.notional_usd, "pending": state.pending}
         ).encode("utf-8")
         directory = self._path.parent
         fd, tmp_path = tempfile.mkstemp(prefix=".dn-", dir=directory)
@@ -85,20 +93,33 @@ class DailyNotional:
                 pass
             raise
 
-    def reset_if_new_day(self) -> None:
-        today = self._today()
-        if self._state.day != today:
-            self._state = _DailyState(day=today, notional_usd=0.0)
-            self._persist()
+    def read(self) -> _DailyState:
+        with self._lock:
+            return self._load()
 
     def value(self) -> float:
-        self.reset_if_new_day()
-        return self._state.notional_usd
+        return self.read().notional_usd
 
-    def add(self, notional_usd: float) -> None:
-        self.reset_if_new_day()
-        self._state.notional_usd += abs(notional_usd)
-        self._persist()
+    def reserve(self, amount: float, cap: float, key: str, details: dict) -> None:
+        if not math.isfinite(amount) or amount <= 0:
+            raise SafetyError("invalid order notional")
+        with self._lock:
+            state = self._load()
+            new_total = state.notional_usd + amount
+            if not math.isfinite(new_total) or (cap and new_total > cap):
+                raise SafetyError("order would exceed daily notional cap")
+            state.notional_usd = new_total
+            state.pending[key] = {**details, "reserved_usd": amount}
+            self._persist(state)
+
+    def settle(self, key: str, *, release: bool = False) -> None:
+        with self._lock:
+            state = self._load()
+            item = state.pending.pop(key, None)
+            if item is not None:
+                if release:
+                    state.notional_usd = max(0.0, state.notional_usd - item["reserved_usd"])
+                self._persist(state)
 
 
 class Safety:
@@ -128,9 +149,7 @@ class Safety:
                 "set mode = 'live' in your config."
             )
         if not self._config.live.enabled:
-            raise SafetyError(
-                "live.enabled=false in config; set it to true to permit live writes."
-            )
+            raise SafetyError("live.enabled=false in config; set it to true to permit live writes.")
 
     def check_symbol_allowed(self, symbol: str) -> None:
         allow = self._config.live.allowed_symbols
@@ -139,23 +158,18 @@ class Safety:
         # Compare by base-symbol prefix so 'BTC' allows 'BTC' or 'BTC/USDC'.
         head = symbol.upper().split("/")[0]
         if head not in allow:
-            raise SafetyError(
-                f"symbol {symbol!r} not in live.allowed_symbols={list(allow)}"
-            )
+            raise SafetyError(f"symbol {symbol!r} not in live.allowed_symbols={list(allow)}")
 
     def check_leverage(self, leverage: int) -> None:
         cap = self._config.live.max_leverage
         if cap and leverage > cap:
-            raise SafetyError(
-                f"leverage {leverage} exceeds live.max_leverage={cap}"
-            )
+            raise SafetyError(f"leverage {leverage} exceeds live.max_leverage={cap}")
 
     def check_order_notional(self, notional_usd: float) -> None:
         cap = self._config.live.max_order_notional_usd
         if cap and abs(notional_usd) > cap:
             raise SafetyError(
-                f"order notional ${notional_usd:.2f} exceeds "
-                f"live.max_order_notional_usd=${cap:.2f}"
+                f"order notional ${notional_usd:.2f} exceeds live.max_order_notional_usd=${cap:.2f}"
             )
 
     def check_daily_room(self, notional_usd: float) -> None:
@@ -170,7 +184,26 @@ class Safety:
             )
 
     def record_executed_notional(self, notional_usd: float) -> None:
-        self._daily.add(notional_usd)
+        key = self.reserve_order(notional_usd, {})
+        self.settle_order(key)
+
+    def reserve_order(self, amount: float, details: dict) -> str:
+        key = uuid4().hex
+        self._daily.reserve(amount, self._config.live.max_daily_notional_usd, key, details)
+        return key
+
+    def settle_order(self, key: str, *, release: bool = False) -> None:
+        self._daily.settle(key, release=release)
+
+    def confirm_observed_order(self, host: str, account: int, index: int) -> None:
+        for key, item in self._daily.read().pending.items():
+            if (
+                item["host"] == host
+                and item["account_index"] == account
+                and item["client_order_index"] == index
+                and item["tool"] in ("lighter_live_market_order", "lighter_live_limit_order")
+            ):
+                self.settle_order(key)
 
     # ---- Funds checks --------------------------------------------------
 
@@ -194,6 +227,8 @@ class Safety:
     # ---- Reporting -----------------------------------------------------
 
     def snapshot(self) -> dict[str, Any]:
+        state = self._daily.read()
+        cap = self._config.live.max_daily_notional_usd
         return {
             "mode": self._config.mode,
             "live": {
@@ -203,8 +238,9 @@ class Safety:
                 "max_daily_notional_usd": self._config.live.max_daily_notional_usd,
                 "max_leverage": self._config.live.max_leverage,
                 "require_confirmation": self._config.live.require_confirmation,
-                "daily_used_usd": self._daily.value(),
-                "daily_remaining_usd": self.daily_remaining_usd,
+                "daily_used_usd": state.notional_usd if math.isfinite(state.notional_usd) else None,
+                "daily_remaining_usd": max(0, cap - state.notional_usd) if cap else None,
+                "pending_submissions": state.pending,
             },
             "funds": {
                 "transfers_enabled": self._config.funds.transfers_enabled,

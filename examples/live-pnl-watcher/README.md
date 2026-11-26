@@ -34,11 +34,11 @@ updates the PnL view automatically.
   ```bash
   pipx install lighter-mcp && lighter-mcp init
   ```
-  This clones the kit to `~/.lighter/lighter-agent-kit`, sets up its
+  This clones the kit to `~/.lighter/lighter-mcp/kit`, sets up its
   venv (which already includes `lighter-sdk` + `websockets`), and
   writes `kit_path` into `~/.lighter/lighter-mcp/config.toml` so the
   scripts here can find it automatically.
-- A paper account. From `~/.lighter/lighter-agent-kit`:
+- A paper account. From `~/.lighter/lighter-mcp/kit`:
   ```bash
   .venv/bin/python scripts/paper.py init                      # default $10k
   .venv/bin/python scripts/paper.py init --collateral 1000000 \

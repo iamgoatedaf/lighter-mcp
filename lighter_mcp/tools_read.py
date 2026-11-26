@@ -44,8 +44,7 @@ def register_read_tools(app: FastMCP, ctx: ServerContext) -> None:
     @app.tool(
         name="lighter_list_markets",
         description=(
-            "Compact symbol → market_index catalog. Filter by perp/spot or "
-            "search substring."
+            "Compact symbol → market_index catalog. Filter by perp/spot or search substring."
         ),
     )
     async def lighter_list_markets(input: MarketListInput) -> Any:
@@ -63,8 +62,7 @@ def register_read_tools(app: FastMCP, ctx: ServerContext) -> None:
     @app.tool(
         name="lighter_market_stats",
         description=(
-            "Market overview: prices, 24h volumes, funding. Optionally filter "
-            "to a single symbol."
+            "Market overview: prices, 24h volumes, funding. Optionally filter to a single symbol."
         ),
     )
     async def lighter_market_stats(input: MarketStatsInput) -> Any:
@@ -127,10 +125,7 @@ def register_read_tools(app: FastMCP, ctx: ServerContext) -> None:
 
     @app.tool(
         name="lighter_market_candles",
-        description=(
-            "OHLCV candles for one market. Resolutions: 1m, 5m, 15m, 30m, "
-            "1h, 4h, 1d."
-        ),
+        description=("OHLCV candles for one market. Resolutions: 1m, 5m, 15m, 30m, 1h, 4h, 1d."),
     )
     async def lighter_market_candles(input: MarketCandlesInput) -> Any:
         return await ctx.run_kit(
@@ -227,9 +222,11 @@ def register_read_tools(app: FastMCP, ctx: ServerContext) -> None:
         description="Authenticated: live open orders, optionally filtered by symbol.",
     )
     async def lighter_orders_open(input: OrdersOpenInput) -> Any:
-        args = ["orders", "open"]
-        if input.symbol:
-            args += ["--symbol", input.symbol]
+        if not input.symbol:
+            return await ctx.run_kit(
+                tool="lighter_orders_open", script="orders_read.py", args=["open"]
+            )
+        args = ["orders", "open", "--symbol", input.symbol]
         return await ctx.run_kit(
             tool="lighter_orders_open",
             script="query.py",

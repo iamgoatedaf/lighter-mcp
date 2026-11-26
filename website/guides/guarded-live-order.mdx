@@ -198,6 +198,5 @@ If anything looks weird mid-session:
 > /lighter-kill
 ```
 
-This invokes the panic close sequence (`cancel_all` then `close_all`),
-both gated by the same two-step confirmation. The literal word
+This invokes the panic close sequence with one confirmed `close_all(with_cancel_all=true)` call. The literal word
 `confirm` is required.

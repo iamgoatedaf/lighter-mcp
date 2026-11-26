@@ -43,11 +43,12 @@ from pathlib import Path
 
 # The kit upstream. Auto-install pulls a tarball from this repository.
 _KIT_REPO = "https://github.com/elliottech/lighter-agent-kit"
-_KIT_TARBALL = f"{_KIT_REPO}/archive/refs/heads/main.tar.gz"
+_KIT_REV = "9798b37230d631b4a09a5a28d2436f5405a00992"
+_KIT_TARBALL = f"{_KIT_REPO}/archive/{_KIT_REV}.tar.gz"
 
 # Where on disk we put things by default.
 _DEFAULT_INSTALL_ROOT = Path("~/.lighter/lighter-mcp").expanduser()
-_DEFAULT_KIT_PATH = Path("~/.lighter/lighter-agent-kit").expanduser()
+_DEFAULT_KIT_PATH = _DEFAULT_INSTALL_ROOT / "kit"
 
 # Adapter ids we recognize. Keep in sync with ``Agent.NAMES`` below and with
 # the ``adapters/`` folder layout shipped in the wheel.
@@ -180,10 +181,9 @@ def _has_git() -> bool:
 
 
 def _git_clone(url: str, dest: Path) -> None:
-    subprocess.run(
-        ["git", "clone", "--depth", "1", "--single-branch", url, str(dest)],
-        check=True,
-    )
+    subprocess.run(["git", "init", "--quiet", str(dest)], check=True)
+    subprocess.run(["git", "-C", str(dest), "fetch", "--depth=1", url, _KIT_REV], check=True)
+    subprocess.run(["git", "-C", str(dest), "checkout", "--detach", "FETCH_HEAD"], check=True)
 
 
 def _download_tarball(url: str, dest: Path) -> None:
@@ -207,8 +207,6 @@ def _download_tarball(url: str, dest: Path) -> None:
         extracted = tmp / top
         if not extracted.is_dir():
             raise InstallError(f"unexpected tarball layout: {top}")
-        if dest.exists():
-            shutil.rmtree(dest)
         shutil.move(str(extracted), str(dest))
 
 
@@ -233,28 +231,40 @@ def install_kit(target: Path = _DEFAULT_KIT_PATH, *, force: bool = False) -> Pat
         _ok(f"kit already present: {target}")
         return target
 
-    if force and target.exists():
-        _step(f"removing existing kit at {target} (--force)")
-        shutil.rmtree(target)
+    # Legacy installations store credentials and paper state alongside code.
+    # Keep that directory at its original location for the Kit's path resolver.
+    legacy = Path.home() / ".lighter" / "lighter-agent-kit"
+    if target.resolve() == legacy.resolve():
+        target = _DEFAULT_KIT_PATH
+    if target.exists() and not force:
+        raise InstallError(f"{target} already exists; choose an empty kit path")
+    if target.is_symlink() or (target.exists() and not (target / "scripts/query.py").is_file()):
+        raise InstallError(f"refusing to replace unmanaged kit directory {target}")
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    if _has_git():
-        _step(f"cloning kit into {target}")
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".kit-install-") as staging:
+        checkout = Path(staging) / "kit"
         try:
-            _git_clone(_KIT_REPO, target)
-        except subprocess.CalledProcessError as exc:
-            raise InstallError(f"git clone failed: {exc}") from exc
-    else:
-        _step(f"downloading kit tarball into {target} (git not found)")
-        try:
-            _download_tarball(_KIT_TARBALL, target)
-        except Exception as exc:
+            if _has_git():
+                _git_clone(_KIT_REPO, checkout)
+            else:
+                _download_tarball(_KIT_TARBALL, checkout)
+        except (OSError, subprocess.SubprocessError, tarfile.TarError) as exc:
             raise InstallError(f"kit download failed: {exc}") from exc
-
-    if not (target / "scripts" / "query.py").is_file():
-        raise InstallError(
-            f"kit install at {target} is missing scripts/query.py — aborting"
-        )
+        if not (checkout / "scripts/query.py").is_file():
+            raise InstallError("kit checkout is missing scripts/query.py")
+        backup = None
+        if target.exists():
+            backup = Path(tempfile.mkdtemp(dir=target.parent, prefix="kit-backup-")) / "kit"
+            target.rename(backup)
+        try:
+            checkout.rename(target)
+        except OSError:
+            if backup is not None:
+                backup.rename(target)
+            raise
+        if backup is not None:
+            _ok(f"previous kit and local files preserved at {backup}")
     _ok(f"kit installed at {target}")
     return target
 
@@ -317,7 +327,15 @@ def write_default_config(
         python=str(python_executable),
         host=host,
     )
-    target.write_text(body)
+    if target.exists():
+        backup_dir = Path(tempfile.mkdtemp(dir=target.parent, prefix="config-backup-"))
+        shutil.copy2(target, backup_dir / target.name)
+        _ok(f"previous configuration preserved at {backup_dir / target.name}")
+    with tempfile.NamedTemporaryFile(mode="w", dir=target.parent, delete=False) as staged:
+        staged.write(body)
+        staged.flush()
+        os.fsync(staged.fileno())
+    os.replace(staged.name, target)
     try:
         target.chmod(0o600)
     except OSError:
@@ -562,7 +580,7 @@ def run_init(
     kit_path = kit_path.expanduser()
 
     if auto_install_kit:
-        install_kit(kit_path, force=force)
+        kit_path = install_kit(kit_path, force=force)
     elif not (kit_path / "scripts" / "query.py").is_file():
         raise InstallError(
             f"--no-install-kit was passed but {kit_path}/scripts/query.py is missing"

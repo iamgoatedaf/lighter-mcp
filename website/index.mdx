@@ -57,10 +57,10 @@ recipe.
 
 | Mode        | Reads | Paper | Live  | Funds | Tools |
 | ----------- | :---: | :---: | :---: | :---: | :---: |
-| `readonly`  |   ✓   |   —   |   —   |   —   |  18   |
-| `paper`     |   ✓   |   ✓   |   —   |   —   |  29   |
-| `live`      |   ✓   |   ✓   | gated |   —   |  37   |
-| `funds`     |   ✓   |   ✓   | gated | gated |  39   |
+| `readonly`  |   ✓   |   —   |   —   |   —   |  21   |
+| `paper`     |   ✓   |   ✓   |   —   |   —   |  32   |
+| `live`      |   ✓   |   ✓   | gated |   —   |  40   |
+| `funds`     |   ✓   |   ✓   | gated | gated |  42   |
 
 `live` and `funds` additionally require explicit `[live]` / `[funds]`
 config blocks with allowlists, notional caps, leverage caps, and
@@ -73,7 +73,7 @@ confirmation flags. See [Configuration](/get-started/configuration).
     From clone to first paper trade in five minutes.
   </Card>
   <Card title="Tool reference" href="/tools/overview">
-    All 39 tools — schemas, sample responses, error tables.
+    All 42 tools — schemas, sample responses, error tables.
   </Card>
   <Card title="Agent adapters" href="/adapters/overview">
     Drop-in configs for Cursor, Claude, Codex, OpenClaw, and generic clients.
@@ -86,7 +86,7 @@ confirmation flags. See [Configuration](/get-started/configuration).
 ## Project status
 
 <Note>
-**Alpha (`0.1.0`).** The tool surface is stable enough to use, but
+**Alpha (`0.1.1`).** The tool surface is stable enough to use, but
 expect schema-level breaking changes between minor versions until
 `1.0`. See the
 [CHANGELOG](https://github.com/iamgoatedaf/lighter-mcp/blob/main/CHANGELOG.md).

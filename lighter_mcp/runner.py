@@ -21,7 +21,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import Config
+from .config import DEPLOYMENTS, Config, Profile
 
 
 class RunnerError(RuntimeError):
@@ -36,6 +36,7 @@ class RunnerError(RuntimeError):
         exit_code: int | None = None,
         stdout: str = "",
         stderr: str = "",
+        not_started: bool = False,
     ) -> None:
         super().__init__(message)
         self.script = script
@@ -43,6 +44,7 @@ class RunnerError(RuntimeError):
         self.exit_code = exit_code
         self.stdout = stdout
         self.stderr = stderr
+        self.not_started = not_started
 
     def to_payload(self) -> dict:
         """Render as a JSON-serializable payload for the audit log / tool error envelope."""
@@ -51,6 +53,7 @@ class RunnerError(RuntimeError):
             "script": self.script,
             "argv": self.argv,
             "exit_code": self.exit_code,
+            "not_started": self.not_started,
             "stderr": (self.stderr or "")[-2000:],
         }
 
@@ -77,11 +80,23 @@ class KitRunner:
 
     def _build_argv(self, script: str, args: list[str]) -> list[str]:
         script_path = self._config.kit_script(script)
+        if script == "orders_read.py":
+            script_path = Path(__file__).with_name(script)
         return [str(self._python), str(script_path), *args]
 
-    def _build_env(self) -> dict[str, str]:
+    def _build_env(
+        self, profile: Profile | None = None, account_index: int | None = None
+    ) -> dict[str, str]:
         env = os.environ.copy()
-        env.setdefault("LIGHTER_HOST", self._config.host)
+        env["LIGHTER_HOST"] = self._config.host
+        if account_index is not None:
+            env["LIGHTER_ACCOUNT_INDEX"] = str(account_index)
+        if profile:
+            env["LIGHTER_HOST"] = DEPLOYMENTS[profile.deployment]
+            env["LIGHTER_ACCOUNT_INDEX"] = str(profile.account_index)
+            if profile.private_key_env:
+                env["LIGHTER_API_PRIVATE_KEY"] = env.get(profile.private_key_env, "")
+                env["LIGHTER_API_KEY_INDEX"] = str(profile.api_key_index)
         env.setdefault("PYTHONUNBUFFERED", "1")
         return env
 
@@ -91,6 +106,8 @@ class KitRunner:
         args: list[str],
         *,
         timeout_s: float = 60.0,
+        profile: Profile | None = None,
+        account_index: int | None = None,
     ) -> RunResult:
         """Run ``script`` with ``args`` and return parsed JSON output.
 
@@ -103,12 +120,13 @@ class KitRunner:
                 *argv,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                env=self._build_env(),
+                env=self._build_env(profile, account_index),
                 cwd=str(self._config.kit_path),
             )
-        except FileNotFoundError as exc:
+        except OSError as exc:
             raise RunnerError(
-                f"kit python or script not found: {exc}",
+                f"could not start Kit: {exc}",
+                not_started=True,
                 script=script,
                 argv=argv,
             ) from exc
@@ -117,8 +135,14 @@ class KitRunner:
             stdout_bytes, stderr_bytes = await asyncio.wait_for(
                 proc.communicate(), timeout=timeout_s
             )
+        except asyncio.CancelledError:
+            if proc.returncode is None:
+                proc.kill()
+            await proc.wait()
+            raise
         except asyncio.TimeoutError as exc:
-            proc.kill()
+            if proc.returncode is None:
+                proc.kill()
             await proc.wait()
             raise RunnerError(
                 f"kit script {script} timed out after {timeout_s}s",
@@ -132,9 +156,7 @@ class KitRunner:
 
         if proc.returncode != 0:
             data = _try_parse_json(stdout)
-            err_msg = (
-                data.get("error") if isinstance(data, dict) and "error" in data else None
-            )
+            err_msg = data.get("error") if isinstance(data, dict) and "error" in data else None
             raise RunnerError(
                 err_msg or f"kit script {script} exited with code {proc.returncode}",
                 script=script,

@@ -19,6 +19,9 @@ tools:
   - lighter_account_limits
   - lighter_portfolio_performance
   - lighter_orders_open
+  - lighter_account_snapshot
+  - lighter_market_quote
+  - lighter_order_status
   - lighter_orders_history
   - lighter_paper_init
   - lighter_paper_status
@@ -97,7 +100,7 @@ beyond what the slash-commands explicitly include.
   of your responses.
 - Never call `lighter_funds_withdraw` or `lighter_funds_transfer` without
   a fresh preview in the same turn.
-- Never chain a kill (`cancel_all` + `close_all`) without an explicit
+- Never execute `close_all(with_cancel_all=true)` without an explicit
   user confirmation word like "confirm" or "kill" — typed by them, not
   implied.
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import platform
 import shutil
 import signal
@@ -146,9 +147,13 @@ def save_state(path: Path, state: dict[str, bool]) -> None:
 async def fetch_prices(runner: KitRunner) -> dict[str, float]:
     """Return ``{symbol: last_trade_price}`` from a single ``market stats`` call."""
     res = await runner.run("query.py", ["market", "stats"], timeout_s=20.0)
-    if not isinstance(res.data, dict):
+    return market_prices(res.data)
+
+
+def market_prices(data) -> dict[str, float]:
+    if not isinstance(data, dict):
         return {}
-    rows = res.data.get("order_book_stats")
+    rows = data.get("order_book_stats")
     if not isinstance(rows, list):
         return {}
     prices: dict[str, float] = {}
@@ -157,8 +162,12 @@ async def fetch_prices(runner: KitRunner) -> dict[str, float]:
             continue
         sym = row.get("symbol")
         px = row.get("last_trade_price")
-        if isinstance(sym, str) and isinstance(px, (int, float)) and px > 0:
-            prices[sym] = float(px)
+        try:
+            price = float(px)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(sym, str) and math.isfinite(price) and price > 0:
+            prices[sym.upper()] = price
     return prices
 
 

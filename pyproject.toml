@@ -1,6 +1,6 @@
 [project]
 name = "lighter-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "Safety-first MCP server exposing Lighter perpetual-DEX trading to AI agents (Cursor, Claude, Codex, Claude Desktop, OpenClaw)."
 readme = "README.md"
 license = { text = "MIT" }
@@ -45,7 +45,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "mcp>=1.2",
+    "mcp>=1.30,<2",
+    "filelock>=3.13",
     "pydantic>=2.6",
     "tomli>=2.0; python_version < '3.11'",
 ]

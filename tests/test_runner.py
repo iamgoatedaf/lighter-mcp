@@ -23,10 +23,10 @@ def _config(kit_path: Path, tmp_path: Path) -> Config:
 
 @pytest.mark.asyncio
 async def test_runner_invokes_query_system_status_against_live_api(
-    kit_path: Path, tmp_path: Path
+    real_kit_path: Path, tmp_path: Path
 ) -> None:
     """Hits Lighter mainnet for system status. Skip if offline."""
-    runner = KitRunner(_config(kit_path, tmp_path))
+    runner = KitRunner(_config(real_kit_path, tmp_path))
     try:
         result = await runner.run("query.py", ["system", "status"], timeout_s=20.0)
     except RunnerError as exc:
@@ -36,9 +36,9 @@ async def test_runner_invokes_query_system_status_against_live_api(
 
 
 @pytest.mark.asyncio
-async def test_runner_translates_kit_errors(kit_path: Path, tmp_path: Path) -> None:
+async def test_runner_translates_kit_errors(real_kit_path: Path, tmp_path: Path) -> None:
     """An unknown subcommand should produce a RunnerError with the kit's message."""
-    runner = KitRunner(_config(kit_path, tmp_path))
+    runner = KitRunner(_config(real_kit_path, tmp_path))
     with pytest.raises(RunnerError) as excinfo:
         await runner.run("query.py", ["definitely-not-a-command"])
     err = excinfo.value

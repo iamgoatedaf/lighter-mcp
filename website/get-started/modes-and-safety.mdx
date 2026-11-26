@@ -11,22 +11,22 @@ do not exist in the catalog until you opt in.
 
 <CardGroup cols={2}>
   <Card title="readonly" icon="eye">
-    Reads only. 18 tools. No credentials needed for public reads. Default after install.
+    Reads only. 21 tools. No credentials needed for public reads. Default after install.
   </Card>
   <Card title="paper" icon="flask">
-    Reads + paper trading (29 tools). Local simulator against live snapshots. Safe to leave on indefinitely.
+    Reads + paper trading (32 tools). Local simulator against live snapshots. Safe to leave on indefinitely.
   </Card>
   <Card title="live" icon="bolt">
-    Reads + paper + live trading (37 tools). Adds `[live]` config block, allowlists, caps, leverage limits, and two-step confirmations.
+    Reads + paper + live trading (40 tools). Adds `[live]` config block, allowlists, caps, leverage limits, and two-step confirmations.
   </Card>
   <Card title="funds" icon="vault">
-    Everything above + transfers and withdrawals (39 tools). Adds `[funds]` config block. All funds tools confirm unconditionally.
+    Everything above + transfers and withdrawals (42 tools). Adds `[funds]` config block. All funds tools confirm unconditionally.
   </Card>
 </CardGroup>
 
 ## Catalog by mode
 
-All 39 tools, with the exact mode each one is exposed in. ✓ = present
+All 42 tools, with the exact mode each one is exposed in. ✓ = present
 in the catalog; — = not registered, the agent literally cannot see or
 call it.
 
@@ -38,7 +38,7 @@ call it.
 | `lighter_version`          |    ✓     |   ✓   |  ✓   |   ✓   |
 | `lighter_safety_status`    |    ✓     |   ✓   |  ✓   |   ✓   |
 
-### Read-only — 15 tools
+### Read-only — 18 tools
 
 | Tool                            | readonly | paper | live | funds |
 | ------------------------------- | :------: | :---: | :--: | :---: |
@@ -57,6 +57,9 @@ call it.
 | `lighter_portfolio_performance` |    ✓     |   ✓   |  ✓   |   ✓   |
 | `lighter_orders_open`           |    ✓     |   ✓   |  ✓   |   ✓   |
 | `lighter_orders_history`        |    ✓     |   ✓   |  ✓   |   ✓   |
+| `lighter_order_status` | ✓ | ✓ | ✓ | ✓ |
+| `lighter_account_snapshot` | ✓ | ✓ | ✓ | ✓ |
+| `lighter_market_quote` | ✓ | ✓ | ✓ | ✓ |
 
 ### Paper — 11 tools
 

@@ -50,10 +50,48 @@ Required when `mode = "funds"`.
 | ---------------------- | ------------------------------------------------- |
 | `LIGHTER_MCP_CONFIG`   | Path to the config file.                          |
 | `LIGHTER_KIT_PATH`     | Override `kit_path` (mostly for CI / containers). |
-| `LIGHTER_HOST`         | Override `host`.                                  |
+| `LIGHTER_HOST`         | Fallback when the TOML omits `host`.                                  |
 
 ## Reloading
 
 The server reads the config once at startup. After editing, restart your
 agent's MCP connection (Cursor: *Reload MCP servers*; Claude: restart;
 Codex: `codex mcp restart`).
+
+## Named accounts for read-only tools
+
+Each profile selects one deployment and L2 account index. Valid deployments are
+`core-mainnet`, `core-testnet`, `rh-mainnet` and `rh-testnet`. Use indices from
+the corresponding deployment. To read authenticated orders, supply the key index
+and the name of an environment variable holding that account's API private key.
+Omit both settings for public balances and positions.
+
+```toml
+[profiles.core]
+deployment = "core-mainnet"
+account_index = 123
+api_key_index = 5
+private_key_env = "CORE_READ_KEY"
+
+[profiles.rh]
+deployment = "rh-testnet"
+account_index = 456
+```
+
+Pass `{"input":{"profiles":["core","rh"]}}` to `lighter_account_snapshot`.
+Without profiles it reads the active trading account. Named profiles apply to
+reads only. Orders unavailable for a public profile are returned as null.
+
+## Live notional accounting
+
+The daily USD budget counts the estimated notional of submitted orders and
+modifications, including resting limit orders. Each submission reserves its
+budget before starting the Kit. All local servers sharing the ledger use the
+same lock. A confirmed failure to start releases the reservation. An ambiguous
+reply keeps the amount charged for that UTC day. The tool returns the client
+order index and attempts an exchange lookup. Check `lighter_order_status`
+before taking another action. For a modification, observing the existing
+order alone cannot establish whether the modification succeeded.
+
+When a withdrawal cap is enabled, the server fetches the asset's index price
+on the configured deployment and rechecks the USD amount at confirmation.

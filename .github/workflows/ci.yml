@@ -52,6 +52,11 @@ jobs:
         run: |
           python -m pip install --upgrade pipx
           pipx install dist/lighter_mcp-*.whl
+      - name: Exercise stdio tools/list from the installed wheel
+        run: |
+          python -m venv /tmp/lighter-wheel
+          /tmp/lighter-wheel/bin/pip install dist/*.whl
+          /tmp/lighter-wheel/bin/python .github/scripts/smoke_installed.py
       - name: lighter-mcp init (no kit, fake path) — exercises installer
         run: |
           mkdir -p /tmp/fake-kit/scripts

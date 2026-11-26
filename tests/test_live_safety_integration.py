@@ -51,11 +51,11 @@ class _FakeRunner:
     def python(self) -> Path:
         return Path("/usr/bin/python3")
 
-    async def run(self, script: str, args: list[str], *, timeout_s: float = 60.0) -> RunResult:
+    async def run(self, script: str, args: list[str], *, timeout_s: float = 60.0, **kwargs) -> RunResult:
         self.calls.append((script, list(args)))
         # Allow per-call scripted responses keyed by joined argv.
         key = " ".join(args)
-        data = self.scripted.get(key, self.response)
+        data = self.scripted.get(key, {"account_index": 7} if key == "auth status" else self.response)
         return RunResult(data=data, raw_stdout="", argv=[script, *args])
 
 
@@ -92,7 +92,7 @@ async def test_modify_order_records_executed_notional(
 ) -> None:
     cfg = _live_config(kit_path, tmp_path, max_daily_notional_usd=1_000)
     app, ctx = build_app(cfg)
-    ctx.runner = _FakeRunner({"order_index": 7, "status": "modified"})  # type: ignore[assignment]
+    ctx.runner = _FakeRunner({"order_index": 7, "status": "submitted"})  # type: ignore[assignment]
 
     before = ctx.safety.daily_used_usd
     payload = await app._tool_manager.call_tool(

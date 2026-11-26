@@ -19,7 +19,7 @@ pipx install lighter-mcp && lighter-mcp init
 
 `lighter-mcp init` performs end-to-end first-time setup:
 
-1. Clones `lighter-agent-kit` into `~/.lighter/lighter-agent-kit`
+1. Clones `lighter-agent-kit` into `~/.lighter/lighter-mcp/kit`
    (or downloads a tarball if `git` isn't available).
 2. Writes `~/.lighter/lighter-mcp/config.toml` in `readonly` mode.
 3. Detects locally installed agents (Cursor, Claude Code, Claude Desktop,
