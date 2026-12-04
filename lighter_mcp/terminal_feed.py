@@ -26,7 +26,10 @@ class TerminalFeed:
         self.updated = 0.0
         self.notice = "Connecting…"
         self.size_decimals = None
+        self.price_decimals = None
         self.revision = 0
+        self.candle_revision = 0
+        self.history_loaded = False
         self._levels = {"asks": {}, "bids": {}}
         self._nonce = None
         self._last_trade = -1
@@ -37,7 +40,10 @@ class TerminalFeed:
         elif self._nonce is None or data["begin_nonce"] != self._nonce:
             raise DataError("Order book sequence gap")
         for side, levels in self._levels.items():
-            for row in data.get(side, []):
+            changes = data.get(side, [])
+            if not changes and not snapshot:
+                continue
+            for row in changes:
                 price = Decimal(row["price"])
                 if Decimal(row["size"]) == 0:
                     levels.pop(price, None)
@@ -57,6 +63,7 @@ class TerminalFeed:
             if trade_id <= self._last_trade:
                 continue
             self._last_trade = trade_id
+            self.candle_revision += 1
             bucket = int(row["timestamp"]) // step * step
             price = float(row["price"])
             if not self.candles or bucket > self.candles[-1]["t"]:
@@ -79,6 +86,8 @@ class TerminalFeed:
             count_back=64,
         )
         self.candles = sorted(rows(data.data, "c"), key=lambda row: row["t"])[-64:]
+        self.history_loaded = True
+        self.candle_revision += 1
         self._last_trade = int(self.candles[-1].get("i") or -1) if self.candles else -1
 
     async def listen(self, api, host, market_id):
@@ -89,30 +98,60 @@ class TerminalFeed:
                     json.dumps({"type": "subscribe", "channel": f"{channel}/{market_id}"})
                 )
             self._nonce = None
-            got_history = False
-            while True:
-                frame = json.loads(await asyncio.wait_for(socket.recv(), 30))
-                kind = frame.get("type")
-                if "error" in frame:
-                    raise DataError(str(frame["error"]))
-                if kind == "ping":
-                    await socket.send('{"type":"pong"}')
-                elif frame.get("channel") == f"order_book:{market_id}" and kind in (
-                    "subscribed/order_book",
-                    "update/order_book",
-                ):
-                    self.update_book(frame["order_book"], kind == "subscribed/order_book")
-                elif frame.get("channel") == f"trade:{market_id}" and kind in (
-                    "subscribed/trade",
-                    "update/trade",
-                ):
-                    if not got_history:
-                        # Socket already subscribed: trades arriving during REST bootstrap stay queued.
+            queued = []
+
+            async def bootstrap():
+                # Subscribe before fetching history so the snapshot and buffered trades overlap.
+                # Keep consuming book deltas and responding to pings during the HTTP request.
+                retry = 1
+                while True:
+                    try:
                         await self.history(api, market_id)
-                        got_history = True
-                    self.update_trades(
-                        (frame.get("trades") or []) + (frame.get("liquidation_trades") or [])
-                    )
+                        break
+                    except DataError:
+                        # A slow or unavailable history endpoint must not interrupt a healthy book.
+                        await asyncio.sleep(retry)
+                        retry = min(10, retry * 2)
+                self.update_trades(queued)
+                queued.clear()
+
+            history_task = asyncio.create_task(bootstrap())
+            try:
+                while True:
+                    frame = json.loads(await asyncio.wait_for(socket.recv(), 30))
+                    if history_task.done():
+                        history_task.result()
+                    kind = frame.get("type")
+                    if "error" in frame:
+                        raise DataError(str(frame["error"]))
+                    if kind == "ping":
+                        await socket.send('{"type":"pong"}')
+                    elif frame.get("channel") == f"order_book:{market_id}" and kind in (
+                        "subscribed/order_book",
+                        "update/order_book",
+                    ):
+                        self.update_book(frame["order_book"], kind == "subscribed/order_book")
+                    elif frame.get("channel") == f"trade:{market_id}" and kind in (
+                        "subscribed/trade",
+                        "update/trade",
+                    ):
+                        trades = (frame.get("trades") or []) + (
+                            frame.get("liquidation_trades") or []
+                        )
+                        if not history_task.done():
+                            queued.extend(trades)
+                            if len(queued) > 50_000:
+                                raise DataError("Candle bootstrap backlog exceeded")
+                        if not self.history_loaded and kind == "subscribed/trade" and trades:
+                            # Recent liquidation samples can be hours apart. Show just the
+                            # latest bucket until REST supplies the consecutive chart history.
+                            step = INTERVAL_SECONDS[self.interval] * 1000
+                            newest = max(int(row["timestamp"]) for row in trades) // step * step
+                            trades = [row for row in trades if int(row["timestamp"]) >= newest]
+                        self.update_trades(trades)
+            finally:
+                history_task.cancel()
+                await asyncio.gather(history_task, return_exceptions=True)
 
     async def run(self, host, symbol):
         async with httpx.AsyncClient(base_url=host + "/api/v1/", timeout=12) as client:
@@ -127,6 +166,7 @@ class TerminalFeed:
                         market_id = resolve_market(catalog, symbol)
                         market = next(m for m in catalog if m["market_id"] == market_id)
                         self.size_decimals = market.get("supported_size_decimals")
+                        self.price_decimals = market.get("supported_price_decimals")
                     await self.listen(api, host, market_id)
                 except (
                     DataError,
@@ -143,10 +183,18 @@ class TerminalFeed:
                             snapshot = await api.get(
                                 "orderBookOrders", market_id=market_id, limit=12
                             )
-                            await self.history(api, market_id)
-                            self.book = snapshot.data
+                            self.book = {
+                                side: sorted(
+                                    snapshot.data.get(side) or [],
+                                    key=lambda row: Decimal(str(row["price"])),
+                                    reverse=side == "bids",
+                                )[:12]
+                                for side in ("asks", "bids")
+                            }
                             self.updated = time.monotonic()
+                            self.revision += 1
                             self.notice = "REST snapshot · reconnecting WebSocket"
+                            await self.history(api, market_id)
                         except DataError:
                             pass
                 finally:

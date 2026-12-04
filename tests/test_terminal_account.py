@@ -51,7 +51,7 @@ def test_mouse_targets(x, y, flag, expected, monkeypatch):
         def getmaxyx(self):
             return 24, 80
 
-        def addnstr(self, *args):
+        def addstr(self, *args):
             pass
 
     targets = []

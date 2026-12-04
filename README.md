@@ -24,10 +24,17 @@ pipx install 'git+https://github.com/iamgoatedaf/lighter-mcp.git@codex/lighter-m
 lighter terminal ETH
 ```
 
-Watch candles and the order book update, switch timeframes with **T** and markets with **M**.
-The terminal opens in paper mode. Press **I** to initialize a simulation, **B** or **S**
-to open an order ticket, and **G** to select leverage. Click any toolbar button or use its hotkey. Positions and unrealized PnL stay visible below the chart. For live trading, configure and start
-the MCP server and open `lighter terminal ETH --live`.
+![Lighter terminal showing the ETH chart, order book, paper order ticket and position](docs/terminal.png)
+
+Candles follow trades and the order book shows cumulative depth. At 120 columns and
+21 rows, the order ticket appears beside the book. Smaller windows keep the trading
+buttons below the positions. Click a control or use its hotkey.
+
+The terminal starts in paper mode. Press **I** to initialize a simulation, **B** or **S**
+to open an order ticket, **G** to select leverage, **T** to change timeframe and **M**
+to switch markets. Positions and unrealized PnL stay below the chart. A **~** marks an
+estimate using the midpoint of the selected market. For live trading, configure and
+start the MCP server and open `lighter terminal ETH --live`.
 
 ```bash
 lighter orderbook ETH --depth 3

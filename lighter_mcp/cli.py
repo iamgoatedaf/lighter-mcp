@@ -206,7 +206,7 @@ def tool_request(args):
     return name, {"input": fields}
 
 
-async def local_paper(args):
+def _local_paper_app(args):
     from filelock import FileLock
 
     from .config import Config, load_config
@@ -223,7 +223,7 @@ async def local_paper(args):
         kit_path = Path(os.getenv("LIGHTER_KIT_PATH", str(root / "kit"))).expanduser()
         if not (kit_path / "scripts/query.py").is_file():
             if args.kind == "portfolio":
-                return {"initialized": False, "positions": [], "leverage": {}}
+                return None
             root.mkdir(parents=True, exist_ok=True)
             with FileLock(str(root / "paper-install.lock"), timeout=120):
                 kit_path = install_kit(kit_path)
@@ -233,7 +233,14 @@ async def local_paper(args):
             python_executable=sys.executable,
             host=os.getenv("LIGHTER_HOST", Config().host),
         )
-    app, _ = build_app(config)
+    return build_app(config)[0]
+
+
+async def local_paper(args):
+    # Setup can acquire an installation lock or download the kit on first use.
+    app = await asyncio.to_thread(_local_paper_app, args)
+    if app is None:
+        return {"initialized": False, "positions": [], "leverage": {}}
     name, arguments = tool_request(args)
     return await app._tool_manager.call_tool(name, arguments)
 
