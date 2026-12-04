@@ -15,10 +15,31 @@ any MCP-capable agent — Cursor, Claude Code, Claude Desktop, Codex,
 OpenClaw, and generic MCP clients — with **safety as a first-class
 concern**, not an afterthought.
 
-The package includes a JSON CLI for the same tools. After installing this checkout
-and running `lighter-mcp init`, start `lighter-mcp serve` in one terminal. In
-another, run `lighter orderbook BTC --depth 1` or `lighter tools`. For paper trading
-and the live preview/confirmation flow, see [Agentic Trading](website/guides/agentic-trading.mdx).
+## Trading terminal and CLI
+
+Install the development branch on macOS or Linux with pipx:
+
+```bash
+pipx install 'git+https://github.com/iamgoatedaf/lighter-mcp.git@codex/lighter-mcp-0.1.1'
+lighter terminal ETH
+```
+
+Watch candles and the order book update, switch timeframes with **T** and markets with **M**.
+The terminal opens in paper mode. Press **I** to initialize a simulation, **B** or **S**
+to open an order ticket, and **P** for positions. For live trading, configure and start
+the MCP server and open `lighter terminal ETH --live`.
+
+```bash
+lighter orderbook ETH --depth 3
+lighter funding BTC
+lighter stream trades BTC --count 5
+lighter paper init
+lighter paper order market BTC --side buy --amount 0.001
+lighter paper positions
+```
+
+Public reads and local paper commands work immediately after installation. The first
+local paper command downloads the pinned Agent Kit if needed. See [Agentic Trading](website/guides/agentic-trading.mdx).
 
 The server wraps the official
 [`lighter-agent-kit`](https://github.com/elliottech/lighter-agent-kit)
@@ -48,6 +69,96 @@ runs against the exchange. The agent literally cannot reach the kit
 without going through these layers.
 
 ## Quick start
+
+### Public market analytics
+
+Start a local read-only analytics server for Lighter Core and Robinhood Chain.
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/pip install -e '.[http]'
+.venv/bin/lighter-mcp analytics --index-db .analytics-data/index.sqlite3 --collect
+```
+
+Connect a local MCP client to `http://127.0.0.1:8792/mcp` using Streamable HTTP.
+For a stdio client, use the absolute path to `.venv/bin/lighter-mcp` as its
+command and `["analytics", "--stdio"]` as its arguments. Add `--index-db` with an absolute database path to query a shared local index over stdio. This entry point reads
+the public exchange API directly and runs without a wallet, agent kit or trading
+configuration. Pass `network="core-mainnet"` (default) or `"rh-mainnet"` on any analytics call.
+
+| Question | Tool | What the result covers |
+| --- | --- | --- |
+| What is happening on BTC? | `market_overview` | Mark, index and last price, 24h volume, open interest, 8h-equivalent funding in percent, best orders and five recent fills. |
+| What got liquidated recently? | `recent_liquidations` | Executed trades with the liquidated taker's account, closed perpetual side and signed taker size before the fill when available. Pass the returned cursor for older events. |
+| What positions does this address have? | `account_positions` | Each subaccount's value and open positions, including configured leverage, cross or isolated margin, and unrealized PnL. |
+| How are the top 25 positioned on BTC? | `top_trader_positioning` | Current gross long/short and net USD exposure for the top addresses by period PnL, plus up to ten nearest estimated liquidation prices in that group. |
+| Which markets moved? | `market_screener`, `market_history` | Rank spot or perpetual markets by 24h volume, move, spread, funding or available OI. Read candles, funding, liquidation volume and historical OI. For hourly OI, select `resolution="1h"`. |
+| Where is funding highest? How far would an order move the price? | `cross_venue_funding`, `order_book_impact` | Compare eight-hour equivalent rates. Simulate a buy or sell against up to 250 visible orders per side. Check `fully_filled` and depth coverage. |
+| Who made money? | `trader_leaderboard`, `trader_profile`, `trader_scores` | Page through the venue rankings, look up a wallet's public identity and PnL, and compare closing fills. The profile reports recent samples separately from imported full days. |
+| Where are the liquidation levels and largest positions? | `liquidation_heatmap`, `cohort_positioning`, `cohort_trade_flows` | Estimated price bands, gross exposure and changes for matched accounts. Executed net buying uses cohort membership observed by the start of the trading day. |
+| Was that liquidation a cascade? Who opened new shorts? | `trade_activity`, `trade_flow` | Group nearby liquidation fills, rank fresh or flipped positions, and calculate taker volumes, footprint and cumulative volume delta. Select `source="recent"` for current flow. |
+| What else trades on Lighter? | `equity_research`, `binary_markets`, `public_pools`, `exchange_statistics` | Stock fundamentals, earnings and news, Up/Down candles and execution stats, LLP and public pools, exchange fees, volume and buybacks. |
+
+Availability varies by deployment. If Lighter denies public access to a dataset, the tool names the source and network. A trader profile can still return available PnL and fills when public usernames are unavailable.
+
+On Core and Robinhood Chain, account index `281474976710654` carries the label `LLP` (Lighter Liquidity Provider). Liquidation events identify its role with `counterparty_label` or `liquidated_account_label`. Wallet addresses alone can refer to multiple subaccounts.
+
+Use the MCP prompts `daily_market_brief` and `liquidation_risk` for example queries. `data_freshness` lists the last successful retrieval from each source, archived dates, hourly OI coverage and the latest indexed position snapshot.
+
+The cohort result reports the leaderboard update time, the observed range of
+position reads, and the number of addresses successfully checked. A 30-day window
+selects the cohort by 30-day PnL. Exposure describes the positions observed
+during the lookup. Failed address lookups are listed and excluded from totals.
+The distance to a liquidation estimate is the absolute price difference divided
+by the current mark, expressed in percent.
+
+`configured_leverage_x` is 100 divided by the position's initial margin percentage.
+`account_value_usd` is the exchange's `total_asset_value` for that subaccount.
+For a liquidation, a taker buy closes a short and a taker sell closes a long.
+`liquidated_side` is null for other market types or inconsistent pre-trade position data.
+
+#### Historical data and coverage
+
+The collector refreshes public positions every three minutes while the process runs. It rotates through the leaderboard and account indexes discovered in the trade archive. A wallet lookup includes its subaccounts. Position results carry the range of observation times and the number of accounts checked. A timed export from the exchange can supply a whole-market snapshot.
+
+Lighter publishes daily trade and hourly open-interest Parquet files on AWS. Each hour the collector checks the last seven completed UTC days and fills gaps on each deployment. Local SQLite stores the positions and coverage. DuckDB builds minute-by-price flow, daily account totals and opening or liquidation events. Raw downloads expire after import. Historical tick and L3 order-book archives remain with data providers. [Lighter historical data](https://docs.lighter.xyz/developers/integration-guides/historical-data)
+
+Import a date range to answer longer historical queries. Both dates are inclusive UTC. The same command can resume an interrupted import.
+
+```bash
+.venv/bin/python -m lighter_mcp.indexer sync --network core-mainnet 2026-11-29 2026-11-30
+.venv/bin/python -m lighter_mcp.indexer sync --network rh-mainnet 2026-11-29 2026-11-30
+```
+
+`trader_scores` ranks subaccounts from the imported trading days. Wallet rankings require observed address mappings. Win rate uses perpetual fills that closed some exposure. Equity Sharpe uses finalized daily returns where available. Execution Sharpe uses realized PnL divided by turnover for consecutive active days. Copy score combines a smoothed closing-fill win fraction with the fraction of profitable active days. The result is multiplied by positive realized profit divided by that profit plus $1,000. Nonpositive realized PnL receives a zero score. By default the copy-score ranking requires $10,000 of turnover in the selected window and excludes traders with more than 80% of turnover as maker. Automated traders can also qualify under these filters. Set `max_maker_volume_share=1` to include maker-heavy accounts and `min_volume_usd=0` to include low-turnover accounts. Each query includes its formula and date coverage.
+
+`trader_scores.closing_activity` groups realized closing fills by subaccount, market, side and venue order ID across the imported dates. It gives the number of distinct closing orders and their win rate, alongside counts of partial reductions, fills reaching flat and fills crossing into the opposite position. A missing order ID contributes to `fills_without_order_id` and exposure counts. If an imported day lacks the order data file, the tool returns null for closing activity until that day is synced. A position may have opened before the selected window.
+
+ROI leaderboards default to `min_account_value_usd=1000`. Set it to zero for the original exchange ranking. Pass `next_offset` to continue a filtered search. Trader profiles show the endpoints of the PnL chart and the latest fill per analyzed subaccount in summary mode. Stock financials also default to summaries. The heatmap defaults to the 12 bins with the most notional and three nearest and three largest positions. Coverage and totals always describe the full observed sample. Use `bin_limit`, `limit` or `detail="full"` to expand the result. Request `detail="full"` for daily chart fields, additional fills or full financial statements.
+
+The MCP field `open_interest_usd` now equals `open_interest_usd_one_side`. For the venue's original gross long plus short figure, use `open_interest_usd_both_sides`. Funding sorts in `market_screener` default to a minimum 24h quote volume of 1. Pass `min_volume_24h_quote=0` to include idle markets. Funding history returns `rate_pct_1h` (positive when longs pay) and the absolute USD payment per unit of the base asset. Daily funding points sample one hourly settlement. `cross_venue_funding` uses eight-hour equivalents.
+
+To import a position export locally, run `.venv/bin/python -m lighter_mcp.indexer snapshot positions.json`. Supply `network`, Unix seconds in `as_of_s`, `expected_accounts`, `complete` and `accounts`. Each account uses the `account_positions` response format, with optional `ranking_pnl` for its wallet's 24h PnL. Set `complete` only for an authoritative, single-time export of the whole deployment. A complete export must contain the expected number of distinct subaccounts. Without it, the heatmap reports `scope="observed_accounts"`.
+
+
+With the server running, exercise the tools from a second terminal:
+
+```bash
+.venv/bin/python examples/analytics_smoke.py
+```
+
+The process caches market data for 20 seconds and positions and rankings for 60 seconds.
+The HTTP endpoint `/mcp` accepts 120 requests per client IP per rolling minute. Each incoming MCP request counts once, including cache hits. A request over the limit returns HTTP 429 with `Retry-After` in seconds and JSON-RPC error `-32029`. The health endpoint and stdio are outside this quota.
+Concurrent identical reads share an upstream request. Lighter enforces its own [API rate limits](https://docs.lighter.xyz/developers/reference/rate-limits). The tool reports an upstream HTTP 429 and the retry delay in seconds when supplied. Concurrent connections and the pending queue are bounded.
+Check liveness at `/health`. For a local Cloudflare Tunnel, pass `--public-host <tunnel-hostname> --cloudflared` so each visitor gets a separate IP quota. The public endpoint accepts browser requests from `https://claude.ai` and `https://chatgpt.com`.
+For a local container build, use the dedicated analytics target:
+
+```bash
+docker build --target analytics -t lighter-analytics .
+docker run --rm -v lighter-analytics-data:/data -p 127.0.0.1:8792:8792 lighter-analytics
+```
+
+### Trading toolkit
 
 One command, end to end:
 

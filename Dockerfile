@@ -31,6 +31,19 @@ RUN python -m pip install --no-cache-dir --upgrade build
 COPY . /src
 RUN python -m build --wheel --outdir /dist
 
+# Standalone analytics with a persistent volume for snapshots and trade aggregates.
+FROM python:${PYTHON_VERSION}-slim AS analytics
+COPY --from=build /dist/*.whl /tmp/
+RUN pip install --no-cache-dir /tmp/*.whl && rm -f /tmp/*.whl
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+RUN mkdir -p /data && chown 65532:65532 /data
+VOLUME ["/data"]
+USER 65532:65532
+EXPOSE 8792
+ENTRYPOINT ["lighter-mcp", "analytics"]
+CMD ["--host", "0.0.0.0", "--port", "8792", "--index-db", "/data/index.sqlite3", "--collect"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8792/health',timeout=3).close()"
+
 # ---------------------------------------------------------------------------
 # Stage 2: runtime. Slim Python + git (so the kit can still ``git pull`` if
 # the operator wants to refresh in-place).

@@ -19,3 +19,6 @@ mintlify-docs-check/
 .claude
 .codex
 node_modules
+
+.analytics-data/
+tmp/

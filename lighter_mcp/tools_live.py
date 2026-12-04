@@ -99,7 +99,7 @@ def register_live_tools(app: FastMCP, ctx: ServerContext) -> None:
             and "error" not in result
         ):
             safety.settle_order(key)
-            return result
+            return result if modifying else {**result, "client_order_index": index}
         if isinstance(result, dict) and result.get("not_started"):
             safety.settle_order(key, release=True)
             return result

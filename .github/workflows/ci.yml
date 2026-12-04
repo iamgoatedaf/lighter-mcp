@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/lighter-mcp-0.1.1]
   pull_request:
     branches: [main]
 
@@ -38,7 +38,10 @@ jobs:
         run: pytest -q
 
   smoke-install:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -52,6 +55,9 @@ jobs:
         run: |
           python -m pip install --upgrade pipx
           pipx install dist/lighter_mcp-*.whl
+          cd "$RUNNER_TEMP"
+          "$(pipx environment --value PIPX_BIN_DIR)/lighter" terminal --help | python -c 'import json, sys; assert "--live" in json.load(sys.stdin)["help"]'
+          echo "$(pipx environment --value PIPX_BIN_DIR)" >> "$GITHUB_PATH"
       - name: Exercise stdio tools/list from the installed wheel
         run: |
           python -m venv /tmp/lighter-wheel

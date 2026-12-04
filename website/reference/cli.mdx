@@ -5,12 +5,18 @@ description: "Query and trade with the lighter JSON client and operate the light
 
 ## Trading client
 
-Install this checkout with `python -m pip install -e '.[http]'` and run `lighter-mcp init`.
-Start `lighter-mcp serve` and use `lighter` in another terminal. The client accepts
-`--url` before the command or reads `LIGHTER_MCP_URL` (default `http://127.0.0.1:8791/mcp`).
+Install this checkout with `python -m pip install -e '.[http]'`. Public reads and paper commands run standalone. A configured MCP server handles live orders and authenticated reads. Pass `--url` before a command or set `LIGHTER_MCP_URL` to select a server.
 
 | Command | Result |
 | --- | --- |
+| `lighter terminal ETH` | Interactive candle chart, order book and paper order ticket (macOS/Linux). Add `--live` to trade through the daemon. |
+| `lighter stream trades ETH --count 10` | Print the next ten fills as JSON Lines. Omit the count to stream until interrupted. |
+| `lighter funding ETH` | Lighter funding for ETH |
+| `lighter paper init` | Create a simulated account |
+| `lighter paper order market ETH --side buy --amount 0.01` | Simulate a fill using market depth |
+| `lighter paper positions` | Read the simulated portfolio |
+| `lighter order status ETH CLIENT_ORDER_INDEX` | Look up a submitted order. Continue with `--cursor` if supplied. |
+| `lighter order cancel ETH CLIENT_ORDER_INDEX` | Cancel a single live order |
 | `lighter tools` | Current server catalog with input schemas |
 | `lighter markets --search ETH` | Markets matching ETH |
 | `lighter orderbook ETH --depth 5` | Five levels per side |
@@ -20,7 +26,7 @@ Start `lighter-mcp serve` and use `lighter` in another terminal. The client acce
 | `lighter call lighter_health` | Invoke a tool without arguments |
 | `lighter call lighter_market_funding '{"input":{"symbol":"ETH"}}'` | Invoke a tool with its MCP arguments |
 
-Each invocation writes one JSON value to stdout. Exit codes are 0 for success (including a preview), 1 for client or tool failure or an unknown submission outcome, and 2 for invalid CLI usage. A successful preview includes a confirmation ID. Submission behavior follows the running server's mode and confirmation policy. See [Agentic Trading](/guides/agentic-trading).
+Single-response commands write one JSON value to stdout. Exit codes are 0 for success (including a preview), 1 for client or tool failure or an unknown submission outcome, and 2 for invalid CLI usage. A successful preview includes a confirmation ID. Submission behavior follows the running server's mode and confirmation policy. See [Agentic Trading](/guides/agentic-trading).
 
 ## Server commands
 

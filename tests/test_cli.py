@@ -52,7 +52,9 @@ async def test_cli_over_http(tmp_path, kit_path, monkeypatch):
         )
 
         async def invoke(*words):
-            return await cli.execute(cli.parser().parse_args(words))
+            return await cli.execute(
+                cli.parser().parse_args(["--url", "http://127.0.0.1:8791/mcp", *words])
+            )
 
         tools = await invoke("tools")
         assert "lighter_market_book" in {t["name"] for t in tools}
@@ -74,3 +76,58 @@ async def test_cli_over_http(tmp_path, kit_path, monkeypatch):
 def test_invalid_cli_input_is_json(capsys):
     assert cli.main(["call", "lighter_health", "[]"]) == 2
     assert json.loads(capsys.readouterr().out)["category"] == "usage"
+
+
+async def test_public_commands_without_server(monkeypatch):
+    from lighter_mcp import market_cli
+
+    async def get(self, endpoint, **params):
+        from lighter_mcp.public_api import Snapshot
+
+        exchange = {
+            "orderBooks": {
+                "order_books": [
+                    {"status": "active", "symbol": "ETH", "market_type": "perp", "market_id": 0}
+                ]
+            },
+            "orderBookOrders": {"code": 200, "bids": [], "asks": []},
+            "funding-rates": {
+                "funding_rates": [{"exchange": "lighter", "market_id": 0, "rate": 0.001}]
+            },
+        }
+        if endpoint == "orderBookOrders":
+            assert params == {"market_id": 0, "limit": 2}
+        return Snapshot(exchange[endpoint], "now")
+
+    monkeypatch.setattr(market_cli.PublicAPI, "get", get)
+    monkeypatch.setattr(market_cli, "market_host", lambda: "https://example.test")
+    monkeypatch.delenv("LIGHTER_MCP_URL", raising=False)
+    for argv, expected in [
+        (
+            ["markets", "--search", "th"],
+            {"code": 200, "markets": [{"symbol": "ETH", "market_type": "perp", "market_index": 0}]},
+        ),
+        (["orderbook", "ETH", "--depth", "2"], {"code": 200, "bids": [], "asks": []}),
+        (["funding", "ETH"], {"exchange": "lighter", "market_id": 0, "rate": 0.001}),
+    ]:
+        assert await cli.execute(cli.parser().parse_args(argv)) == expected
+
+
+@pytest.mark.parametrize(
+    ("words", "name", "args"),
+    [
+        (
+            "paper order ioc ETH --amount 1 --side buy --price 2",
+            "lighter_paper_ioc_order",
+            {"symbol": "ETH", "amount": 1, "side": "buy", "price": 2},
+        ),
+        ("order cancel BTC 42", "lighter_live_cancel_order", {"symbol": "BTC", "order_index": 42}),
+        (
+            "order status BTC 42 --cursor more",
+            "lighter_order_status",
+            {"symbol": "BTC", "client_order_index": 42, "cursor": "more"},
+        ),
+    ],
+)
+def test_cli_order_routes(words, name, args):
+    assert cli.tool_request(cli.parser().parse_args(words.split())) == (name, {"input": args})

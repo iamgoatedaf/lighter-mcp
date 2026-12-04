@@ -21,6 +21,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from filelock import AsyncFileLock, Timeout
+
 from .config import DEPLOYMENTS, Config, Profile
 
 
@@ -115,12 +117,35 @@ class KitRunner:
         """
         argv = self._build_argv(script, args)
 
+        env = self._build_env(profile, account_index)
+        if script == "paper.py":
+            # Every CLI and MCP process can touch the same simulated account.
+            # Serialize the whole Kit read/modify/write, including price refreshes.
+            default_dir = (
+                Path(env.get("APPDATA") or Path.home() / "AppData/Roaming") / "lighter-agent-kit"
+                if os.name == "nt"
+                else Path.home() / ".lighter/lighter-agent-kit"
+            )
+            state = Path(env.get("LIGHTER_PAPER_STATE_PATH") or default_dir / "paper-state.json")
+            if not state.is_absolute():
+                state = self._config.kit_path / state
+            try:
+                state.parent.mkdir(parents=True, exist_ok=True)
+                async with AsyncFileLock(str(state) + ".lock", timeout=timeout_s):
+                    return await self._invoke(script, argv, env, timeout_s)
+            except (Timeout, OSError) as exc:
+                raise RunnerError(
+                    f"Cannot lock paper account: {exc}", script=script, argv=argv, not_started=True
+                ) from exc
+        return await self._invoke(script, argv, env, timeout_s)
+
+    async def _invoke(self, script: str, argv: list[str], env: dict, timeout_s: float) -> RunResult:
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                env=self._build_env(profile, account_index),
+                env=env,
                 cwd=str(self._config.kit_path),
             )
         except OSError as exc:

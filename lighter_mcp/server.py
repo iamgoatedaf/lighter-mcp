@@ -228,6 +228,16 @@ def _build_argparser() -> argparse.ArgumentParser:
 
     sub.add_parser("stdio", help="Run on stdio (default for local agents).")
 
+    analytics = sub.add_parser("analytics", help="Serve public mainnet analytics without a Kit or wallet.")
+    analytics.add_argument("--host", default="127.0.0.1")
+    analytics.add_argument("--port", type=int, default=8792)
+    analytics.add_argument("--public-host", help="External hostname accepted behind an HTTPS proxy.")
+    analytics.add_argument("--cloudflared", action="store_true",
+                           help="Use the client IP from a local Cloudflare Tunnel for the HTTP request limit.")
+    analytics.add_argument("--index-db", help="Path to the persistent local analytics index.")
+    analytics.add_argument("--collect", action="store_true", help="Refresh positions and import daily public trade partitions.")
+    analytics.add_argument("--stdio", action="store_true", help="Serve a local MCP client over stdio.")
+
     serve = sub.add_parser("serve", help="Run on Streamable HTTP for daemon use.")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8791)
@@ -285,6 +295,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "version":
         print(__version__)
+        return 0
+
+    if args.command == "analytics":
+        from .analytics_server import run
+
+        run(args)
         return 0
 
     if args.command == "init":

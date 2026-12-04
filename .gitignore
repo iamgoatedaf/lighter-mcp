@@ -52,3 +52,5 @@ config.local.toml
 # ─── User-specific ad-hoc demo scripts ───────────────────────────────────────
 /scratch/
 /tmp/
+
+.analytics-data/
