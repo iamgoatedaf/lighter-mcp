@@ -82,7 +82,7 @@ class KitRunner:
 
     def _build_argv(self, script: str, args: list[str]) -> list[str]:
         script_path = self._config.kit_script(script)
-        if script == "orders_read.py":
+        if script in {"orders_read.py", "paper_margin.py"}:
             script_path = Path(__file__).with_name(script)
         return [str(self._python), str(script_path), *args]
 
@@ -118,7 +118,7 @@ class KitRunner:
         argv = self._build_argv(script, args)
 
         env = self._build_env(profile, account_index)
-        if script == "paper.py":
+        if script in {"paper.py", "paper_margin.py"}:
             # Every CLI and MCP process can touch the same simulated account.
             # Serialize the whole Kit read/modify/write, including price refreshes.
             default_dir = (

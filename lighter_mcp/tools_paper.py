@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from .schemas import (
+    LeverageInput,
     PaperInitInput,
     PaperLiquidationInput,
     PaperOrderIocInput,
@@ -28,6 +29,26 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 def register_paper_tools(app: FastMCP, ctx: ServerContext) -> None:
+    @app.tool(
+        name="lighter_paper_leverage",
+        description="Set simulated per-market leverage and recheck required initial margin.",
+    )
+    async def paper_leverage(input: LeverageInput) -> Any:
+        return await ctx.run_kit(
+            tool="lighter_paper_leverage",
+            script="paper_margin.py",
+            args=["leverage", input.symbol, str(input.leverage)],
+        )
+
+    @app.tool(
+        name="lighter_paper_portfolio",
+        description="Read simulated positions, PnL and configured leverage.",
+    )
+    async def paper_portfolio() -> Any:
+        return await ctx.run_kit(
+            tool="lighter_paper_portfolio", script="paper_margin.py", args=["portfolio"]
+        )
+
     @app.tool(
         name="lighter_paper_init",
         description=(

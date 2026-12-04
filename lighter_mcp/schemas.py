@@ -267,8 +267,11 @@ class CloseAllInput(BaseModel):
     confirmation_id: str | None = Field(default=None, description=_CONF_DESCR)
 
 
-class SetLeverageInput(_SymbolMixin):
+class LeverageInput(_SymbolMixin):
     leverage: int = Field(..., ge=1, le=100)
+
+
+class SetLeverageInput(LeverageInput):
     margin_mode: MarginMode | None = None
     confirmation_id: str | None = Field(default=None, description=_CONF_DESCR)
 

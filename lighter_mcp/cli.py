@@ -58,6 +58,10 @@ def parser() -> Parser:
     paper = commands.add_parser("paper").add_subparsers(dest="kind", required=True)
     paper.add_parser("init").add_argument("--collateral", type=float)
     paper.add_parser("positions").add_argument("--symbol")
+    paper.add_parser("portfolio")
+    leverage = paper.add_parser("leverage")
+    leverage.add_argument("symbol")
+    leverage.add_argument("leverage", type=int)
     paper.add_parser("status")
     paper_orders = paper.add_parser("order").add_subparsers(dest="order_type", required=True)
     for kind in ("market", "ioc"):
@@ -184,7 +188,7 @@ def tool_request(args):
     }
     if args.command == "paper":
         name = f"{args.order_type}_order" if args.kind == "order" else args.kind
-        return f"lighter_paper_{name}", {} if name == "status" else {"input": fields}
+        return f"lighter_paper_{name}", {} if name in ("status","portfolio") else {"input": fields}
     if args.command == "order":
         if args.kind == "status":
             name = "lighter_order_status"
@@ -216,12 +220,16 @@ async def local_paper(args):
         config = replace(load_config(path), mode="paper")
     else:
         root = Path.home() / ".lighter/lighter-mcp"
-        root.mkdir(parents=True, exist_ok=True)
-        with FileLock(str(root / "paper-install.lock"), timeout=120):
-            kit = install_kit(Path(os.getenv("LIGHTER_KIT_PATH", str(root / "kit"))))
+        kit_path = Path(os.getenv("LIGHTER_KIT_PATH", str(root / "kit"))).expanduser()
+        if not (kit_path / "scripts/query.py").is_file():
+            if args.kind == "portfolio":
+                return {"initialized": False, "positions": [], "leverage": {}}
+            root.mkdir(parents=True, exist_ok=True)
+            with FileLock(str(root / "paper-install.lock"), timeout=120):
+                kit_path = install_kit(kit_path)
         config = Config(
             mode="paper",
-            kit_path=kit,
+            kit_path=kit_path,
             python_executable=sys.executable,
             host=os.getenv("LIGHTER_HOST", Config().host),
         )

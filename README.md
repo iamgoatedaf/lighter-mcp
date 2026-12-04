@@ -26,7 +26,7 @@ lighter terminal ETH
 
 Watch candles and the order book update, switch timeframes with **T** and markets with **M**.
 The terminal opens in paper mode. Press **I** to initialize a simulation, **B** or **S**
-to open an order ticket, and **P** for positions. For live trading, configure and start
+to open an order ticket, and **G** to select leverage. Click any toolbar button or use its hotkey. Positions and unrealized PnL stay visible below the chart. For live trading, configure and start
 the MCP server and open `lighter terminal ETH --live`.
 
 ```bash

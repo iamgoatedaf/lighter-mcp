@@ -14,6 +14,8 @@ Install this checkout with `python -m pip install -e '.[http]'`. Public reads an
 | `lighter funding ETH` | Lighter funding for ETH |
 | `lighter paper init` | Create a simulated account |
 | `lighter paper order market ETH --side buy --amount 0.01` | Simulate a fill using market depth |
+| `lighter paper leverage ETH 5` | Set the simulated ETH margin requirement for 5× leverage |
+| `lighter paper portfolio` | Simulated open positions, PnL and configured leverage by symbol |
 | `lighter paper positions` | Read the simulated portfolio |
 | `lighter order status ETH CLIENT_ORDER_INDEX` | Look up a submitted order. Continue with `--cursor` if supplied. |
 | `lighter order cancel ETH CLIENT_ORDER_INDEX` | Cancel a single live order |

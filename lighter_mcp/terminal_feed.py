@@ -25,6 +25,7 @@ class TerminalFeed:
         self.candles = []
         self.updated = 0.0
         self.notice = "Connecting…"
+        self.size_decimals = None
         self.revision = 0
         self._levels = {"asks": {}, "bids": {}}
         self._nonce = None
@@ -124,6 +125,8 @@ class TerminalFeed:
                     if market_id is None:
                         catalog = rows((await api.get("orderBooks")).data, "order_books")
                         market_id = resolve_market(catalog, symbol)
+                        market = next(m for m in catalog if m["market_id"] == market_id)
+                        self.size_decimals = market.get("supported_size_decimals")
                     await self.listen(api, host, market_id)
                 except (
                     DataError,
