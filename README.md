@@ -15,6 +15,11 @@ any MCP-capable agent — Cursor, Claude Code, Claude Desktop, Codex,
 OpenClaw, and generic MCP clients — with **safety as a first-class
 concern**, not an afterthought.
 
+The package includes a JSON CLI for the same tools. After installing this checkout
+and running `lighter-mcp init`, start `lighter-mcp serve` in one terminal. In
+another, run `lighter orderbook BTC --depth 1` or `lighter tools`. For paper trading
+and the live preview/confirmation flow, see [Agentic Trading](website/guides/agentic-trading.mdx).
+
 The server wraps the official
 [`lighter-agent-kit`](https://github.com/elliottech/lighter-agent-kit)
 Python scripts via subprocess and adds:

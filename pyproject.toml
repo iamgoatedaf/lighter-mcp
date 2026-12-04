@@ -67,6 +67,7 @@ Changelog     = "https://github.com/iamgoatedaf/lighter-mcp/blob/main/CHANGELOG.
 Documentation = "https://lighter-mcp.mintlify.app"
 
 [project.scripts]
+lighter = "lighter_mcp.cli:main"
 lighter-mcp = "lighter_mcp.server:main"
 
 [build-system]

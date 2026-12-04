@@ -79,6 +79,7 @@
           {
             "group": "Guides",
             "pages": [
+              "guides/agentic-trading",
               "guides/first-paper-trade",
               "guides/guarded-live-order",
               "guides/funding-scan",

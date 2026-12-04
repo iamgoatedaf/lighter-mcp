@@ -1,13 +1,31 @@
 ---
 title: "CLI"
-description: "lighter-mcp's command-line interface — stdio, serve, doctor, watch, version."
+description: "Query and trade with the lighter JSON client and operate the lighter-mcp server."
 ---
 
-`lighter-mcp` is the single entrypoint installed by `pip install -e .`.
-All commands accept `--config <path>` to override the config file
-location.
+## Trading client
 
-## Commands
+Install this checkout with `python -m pip install -e '.[http]'` and run `lighter-mcp init`.
+Start `lighter-mcp serve` and use `lighter` in another terminal. The client accepts
+`--url` before the command or reads `LIGHTER_MCP_URL` (default `http://127.0.0.1:8791/mcp`).
+
+| Command | Result |
+| --- | --- |
+| `lighter tools` | Current server catalog with input schemas |
+| `lighter markets --search ETH` | Markets matching ETH |
+| `lighter orderbook ETH --depth 5` | Five levels per side |
+| `lighter positions --account-index 7` | Positions grouped by account. Omit the flag for the configured account. |
+| `lighter order limit --help` | Arguments for a live limit order |
+| `lighter order market --help` | Arguments for a live market order |
+| `lighter call lighter_health` | Invoke a tool without arguments |
+| `lighter call lighter_market_funding '{"input":{"symbol":"ETH"}}'` | Invoke a tool with its MCP arguments |
+
+Each invocation writes one JSON value to stdout. Exit codes are 0 for success (including a preview), 1 for client or tool failure or an unknown submission outcome, and 2 for invalid CLI usage. A successful preview includes a confirmation ID. Submission behavior follows the running server's mode and confirmation policy. See [Agentic Trading](/guides/agentic-trading).
+
+## Server commands
+
+Use `lighter-mcp --config <path> serve` to select a server configuration at startup.
+
 
 | Command  | Use for                                                                  |
 | -------- | ------------------------------------------------------------------------ |

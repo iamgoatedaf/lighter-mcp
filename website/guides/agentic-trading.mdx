@@ -1,0 +1,69 @@
+---
+title: "Agentic Trading"
+description: "Connect a shell or MCP agent, inspect a market, practice in paper mode and confirm a testnet order."
+---
+
+## Connect to Lighter
+
+From the repository root, install the current checkout and run first-time setup.
+The initializer creates a readonly configuration and can register local MCP clients.
+
+```bash
+python -m pip install -e '.[http]'
+lighter-mcp init
+```
+
+For shell commands, start one server in the background. Run the following in a POSIX shell and keep the shell open. Logs go to a private temporary file.
+
+```bash
+log=$(mktemp)
+lighter-mcp serve >"$log" 2>&1 &
+daemon_pid=$!
+```
+
+The CLI connects to `http://127.0.0.1:8791/mcp`. An HTTP-capable MCP agent can connect to the same URL. Agents registered by the initializer use their own stdio process. Complete each preview and confirmation against the same server instance.
+
+## Inspect a market
+
+```bash
+lighter tools
+lighter markets --search BTC
+lighter orderbook BTC --depth 1
+```
+
+In an MCP client, ask “Show the best bid and ask for BTC on Lighter.” The corresponding tool is `lighter_market_book` with arguments `{"input":{"symbol":"BTC","limit":1}}`.
+
+## Practice in paper mode
+
+Set `mode = "paper"` in the generated config. After each configuration change, stop the background process with `kill "$daemon_pid"`, run `wait "$daemon_pid"`, then repeat the server launch above. Restart the MCP connection if your agent uses stdio.
+
+```bash
+lighter call lighter_paper_init '{"input":{}}'
+lighter call lighter_paper_market_order '{"input":{"symbol":"BTC","side":"buy","amount":0.001}}'
+lighter call lighter_paper_positions '{"input":{}}'
+```
+
+The amount is in BTC. For the same exercise in chat, follow [First paper trade](/guides/first-paper-trade).
+
+## Preview and confirm on testnet
+
+Configure a funded testnet account in the Agent Kit. Set the server host to `https://testnet.zklighter.elliot.ai`, set `mode = "live"`, and configure the live symbol allowlist and caps. Set `live.enabled = true` and **`live.require_confirmation = true`** before restarting. With confirmation disabled the first order call can submit immediately.
+
+```bash
+lighter call lighter_safety_status
+lighter positions
+```
+
+Choose an amount and limit price within the configured caps and the market's size and price increments. Set shell variables `amount` and `price` to those values.
+
+```bash
+lighter order limit BTC --side buy --amount "$amount" --price "$price"
+```
+
+Review the returned account, host, symbol, side, amount, price and estimated notional. To approve, run the same command with the returned token before it expires.
+
+```bash
+lighter order limit BTC --side buy --amount "$amount" --price "$price" --confirmation-id "$token"
+```
+
+Set `token` to the preview's `confirmation_id` before running the approval command. An agent should present the preview and wait for the user's approval. If a submission reports an unknown outcome, check order status before taking further action. See [Guarded live order](/guides/guarded-live-order) and the [CLI reference](/reference/cli).
