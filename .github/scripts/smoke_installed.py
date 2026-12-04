@@ -1,18 +1,58 @@
 """Exercise the installed wheel through the stdio protocol from a clean client."""
 
 import asyncio
+import json
 import os
+import subprocess
 import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Thread
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
+def check_public_cli(root):
+    class MarketFeed(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != "/api/v1/orderBooks":
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(
+                b'{"code":200,"order_books":[{"symbol":"ETH","market_id":0,"market_type":"perp"}]}'
+            )
+
+    with HTTPServer(("127.0.0.1", 0), MarketFeed) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env = dict(
+                os.environ, HOME=str(root), LIGHTER_HOST=f"http://127.0.0.1:{server.server_port}"
+            )
+            env.pop("LIGHTER_MCP_URL", None)
+            env.pop("LIGHTER_MCP_CONFIG", None)
+            reply = subprocess.check_output(
+                [str(Path(sys.executable).with_name("lighter")), "markets", "--search", "ETH"],
+                cwd=root,
+                env=env,
+                timeout=20,
+            )
+            assert json.loads(reply)["markets"] == [
+                {"symbol": "ETH", "market_index": 0, "market_type": "perp"}
+            ]
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 async def main():
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
+        check_public_cli(root)
         config = root / "config.toml"
         config.write_text(
             f"mode='readonly'\nkit_path='{root.as_posix()}'\naudit_log='{root.as_posix()}/audit.jsonl'\n"
