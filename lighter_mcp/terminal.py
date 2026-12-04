@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from .cli import execute, parser
 from .market_cli import market_host
-from .terminal_account import AccountView
+from .terminal_account import AccountView, liquidation_message, money
 from .terminal_feed import TerminalFeed
 from .terminal_view import button, draw_desk, put, theme
 
@@ -35,6 +35,21 @@ def margin_quantity(budget, leverage, price, decimals):
     if not amount:
         raise ValueError("Margin is below one size increment.")
     return format(amount, "f")
+
+
+def fill_receipt(result, symbol, side):
+    filled = float(result["filled_size"])
+    if not filled:
+        return f"No fill · {side.upper()} {symbol}"
+    prefix = f"Filled {filled:.10g} {symbol} at {float(result['avg_price']):,.8g}"
+    if result.get("liquidated"):
+        return f"LIQUIDATED after fill · {prefix}"
+    size = result.get("position_size")
+    if size == 0:
+        return f"{prefix} · Position closed"
+    if size is not None:
+        return f"{prefix} · {'LONG' if size > 0 else 'SHORT'} {abs(size):.10g} {symbol}"
+    return f"{prefix} · {side.upper()}"
 
 
 def clicked(targets):
@@ -113,6 +128,13 @@ def report_lines(payload):
             )
         if len(lines) == 1:
             lines.append("No open positions.")
+        if "equity" in payload:
+            lines.insert(
+                0,
+                f"Available {money(payload.get('available_balance'))} USDC    Equity {money(payload.get('equity'))} USDC",
+            )
+        if payload.get("last_liquidation"):
+            lines.append(liquidation_message(payload))
         if payload.get("warnings"):
             lines.append(str(payload["warnings"]))
         return lines
@@ -279,6 +301,72 @@ async def terminal(screen, args):
     def confirm(word):
         return [(f"Confirm {word}", word)]
 
+    async def choose_leverage(for_order=False):
+        nonlocal receipt
+        mode_name = account.modes.get(symbol) or "cross"
+        raw = await ask(
+            f"{mode} {symbol} leverage  ·  {mode_name} margin",
+            [(f"{n}x", str(n)) for n in (1, 2, 3, 5, 10, 20)],
+        )
+        if not raw:
+            return None
+        if not raw.isdecimal() or not 1 <= int(raw) <= 100:
+            raise ValueError("Choose an integer from 1 to 100.")
+        leverage = int(raw)
+        if args.live:
+            if (
+                await ask(
+                    f"Set LIVE {symbol} to {leverage}x in {mode_name} mode?",
+                    confirm("LIVE"),
+                )
+                != "LIVE"
+            ):
+                return None
+            fields = {"symbol": symbol, "leverage": leverage, "margin_mode": mode_name}
+
+            async def change(values):
+                return await request(
+                    "call", "lighter_live_set_leverage", json.dumps({"input": values})
+                )
+
+            result = await change(fields)
+            if result.get("stage") == "preview":
+                await show("Review leverage change", result["plan"])
+                if await ask("Apply displayed leverage change?", confirm("SUBMIT")) != "SUBMIT":
+                    return None
+                fields["confirmation_id"] = result["confirmation_id"]
+                result = await change(fields)
+        else:
+            result = await request("paper", "leverage", symbol, str(leverage))
+        if result.get("status") == "applied" and result.get("leverage"):
+            account.leverages[symbol] = result["leverage"]
+        if result.get("status") in ("submitted", "applied") and "error" not in result:
+            receipt = f"{symbol} leverage {leverage}x  ·  {result['status']}"
+        else:
+            await show("Leverage", result)
+            return None
+        account.refresh.set()
+        if result.get("status") == "applied":
+            return account.leverages.get(symbol)
+        if for_order:
+            # A live submission is asynchronous. Use the exchange-reported value
+            # for sizing once the account snapshot reflects this change.
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                actual = account.leverages.get(symbol)
+                if actual and math.isclose(actual, leverage, rel_tol=0.01):
+                    return actual
+                await asyncio.sleep(0.2)
+                draw()
+                screen.refresh()
+            await show(
+                "Leverage submitted",
+                {
+                    "message": "Waiting for the exchange to confirm leverage. Reopen the order ticket once it appears."
+                },
+            )
+        return None
+
     try:
         while True:
             if pending.done():
@@ -316,19 +404,29 @@ async def terminal(screen, args):
                         )
                         continue
                     side = "buy" if key == ord("b") else "sell"
-                    amount = await ask(
-                        f"{mode} {side.upper()} {symbol} | Base quantity: ",
-                        [("USDC margin", "margin")],
+                    unit = await ask(
+                        f"{mode} {side.upper()} {symbol} · Size in USDC margin [1] or {symbol} quantity [2]?",
+                        [("1  USDC margin", "1"), (f"2  {symbol} quantity", "2")],
                     )
+                    if not unit:
+                        continue
                     budget = None
                     leverage = account.leverages.get(symbol)
-                    if amount == "margin":
+                    if unit == "1":
                         if not leverage:
-                            raise ValueError("Choose leverage with G first.")
-                        budget = await ask(f"Margin budget in USDC at {leverage:.3g}x")
-                        if not budget:
-                            continue
+                            leverage = await choose_leverage(for_order=True)
+                            if not leverage:
+                                continue
+                        budget = await ask(
+                            f"Margin in USDC at {leverage:g}x   ·   Available {money(account.available)} USDC"
+                        )
                         amount = budget
+                    elif unit == "2":
+                        amount = await ask(
+                            f"Base quantity in {symbol}   ·   Available {money(account.available)} USDC"
+                        )
+                    else:
+                        raise ValueError(f"Choose 1 for USDC margin or 2 for {symbol} quantity.")
                     if not amount:
                         continue
                     if not math.isfinite(float(amount)) or float(amount) <= 0:
@@ -343,11 +441,11 @@ async def terminal(screen, args):
                         price = await ask("Limit price: ")
                         if not price:
                             continue
+                    levels = feed.book.get("asks" if side == "buy" else "bids") or []
+                    reference = (
+                        price if kind != "market" else levels[0]["price"] if levels else None
+                    )
                     if budget is not None:
-                        levels = feed.book.get("asks" if side == "buy" else "bids") or []
-                        reference = (
-                            price if kind != "market" else levels[0]["price"] if levels else None
-                        )
                         amount = margin_quantity(budget, leverage, reference, feed.size_decimals)
                     words = ([] if args.live else ["paper"]) + [
                         "order",
@@ -363,6 +461,8 @@ async def terminal(screen, args):
                     summary = f"{side.upper()} {amount} {symbol} " + (
                         f"@ {price}" if kind != "market" else "at market"
                     )
+                    if reference is not None:
+                        summary += f" (~{Decimal(amount) * Decimal(str(reference)):,.2f} USDC)"
                     if budget is not None:
                         summary += f" · ~{budget} USDC margin at {leverage:.3g}x"
                     if await ask(f"{summary} | Type {mode}: ", confirm(mode)) != mode:
@@ -380,64 +480,25 @@ async def terminal(screen, args):
                         result = await request(
                             *words, "--confirmation-id", result["confirmation_id"]
                         )
+                    if not args.live and "portfolio" in result:
+                        account.apply(result["portfolio"], live=False)
                     account.refresh.set()
                     if result.get("status") == "ok" and "filled_size" in result:
-                        receipt = f"Filled {result['filled_size']} {symbol} at {result.get('avg_price', '—')}  ·  {side.upper()}"
+                        receipt = fill_receipt(result, symbol, side)
                     elif result.get("status") == "submitted":
                         receipt = f"Submitted {side.upper()} {symbol}  ·  #{result.get('client_order_index', '—')}"
                     else:
+                        receipt = result.get("error") or "See order result"
                         await show("Order result", result)
                 elif key == ord("g"):
-                    mode_name = account.modes.get(symbol) or "cross"
-                    raw = await ask(
-                        f"{mode} {symbol} leverage  ·  {mode_name} margin",
-                        [(f"{n}x", str(n)) for n in (1, 2, 3, 5, 10, 20)],
-                    )
-                    if not raw:
-                        continue
-                    if not raw.isdecimal() or not 1 <= int(raw) <= 100:
-                        raise ValueError("Choose an integer from 1 to 100.")
-                    leverage = int(raw)
-                    if args.live:
-                        if (
-                            await ask(
-                                f"Set LIVE {symbol} to {leverage}x in {mode_name} mode?",
-                                confirm("LIVE"),
-                            )
-                            != "LIVE"
-                        ):
-                            continue
-                        fields = {"symbol": symbol, "leverage": leverage, "margin_mode": mode_name}
-
-                        async def change(values):
-                            return await request(
-                                "call", "lighter_live_set_leverage", json.dumps({"input": values})
-                            )
-
-                        result = await change(fields)
-                        if result.get("stage") == "preview":
-                            await show("Review leverage change", result["plan"])
-                            if (
-                                await ask("Apply displayed leverage change?", confirm("SUBMIT"))
-                                != "SUBMIT"
-                            ):
-                                continue
-                            fields["confirmation_id"] = result["confirmation_id"]
-                            result = await change(fields)
-                    else:
-                        result = await request("paper", "leverage", symbol, str(leverage))
-                    if result.get("status") == "applied" and result.get("leverage"):
-                        account.leverages[symbol] = result["leverage"]
-                    if result.get("status") in ("submitted", "applied") and "error" not in result:
-                        receipt = f"{symbol} leverage {leverage}x  ·  {result['status']}"
-                    else:
-                        await show("Leverage", result)
-                    account.refresh.set()
+                    await choose_leverage()
 
                 elif key == ord("p"):
                     await show(
                         mode + " positions",
-                        await request(*([] if args.live else ["paper"]), "positions"),
+                        await request("positions")
+                        if args.live
+                        else await request("paper", "portfolio"),
                     )
                 elif key == ord("i") and not args.live:
                     result = await request("paper", "init")

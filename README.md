@@ -31,7 +31,7 @@ Candles follow trades and the order book shows cumulative depth. At 120 columns 
 buttons below the positions. Click a control or use its hotkey.
 
 The terminal starts in paper mode. Press **I** to initialize a simulation, **B** or **S**
-to open an order ticket, **G** to select leverage, **T** to change timeframe and **M**
+to open an order ticket. Choose **USDC margin** or a quantity in the base asset, then review the estimated USDC value before confirming. Available margin and account equity appear on the trading screen. Press **G** to select leverage, **T** to change timeframe and **M**
 to switch markets. Positions and unrealized PnL stay below the chart. A **~** marks an
 estimate using the midpoint of the selected market. For live trading, configure and
 start the MCP server and open `lighter terminal ETH --live`.

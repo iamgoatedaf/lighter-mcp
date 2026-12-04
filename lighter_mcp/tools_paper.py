@@ -42,7 +42,7 @@ def register_paper_tools(app: FastMCP, ctx: ServerContext) -> None:
 
     @app.tool(
         name="lighter_paper_portfolio",
-        description="Read simulated positions, PnL and configured leverage.",
+        description="Read simulated balances, positions, PnL and configured leverage.",
     )
     async def paper_portfolio() -> Any:
         return await ctx.run_kit(
@@ -169,9 +169,8 @@ def register_paper_tools(app: FastMCP, ctx: ServerContext) -> None:
     async def lighter_paper_market_order(input: PaperOrderMarketInput) -> Any:
         return await ctx.run_kit(
             tool="lighter_paper_market_order",
-            script="paper.py",
+            script="paper_margin.py",
             args=[
-                "order",
                 "market",
                 input.symbol,
                 "--side",
@@ -188,9 +187,8 @@ def register_paper_tools(app: FastMCP, ctx: ServerContext) -> None:
     async def lighter_paper_ioc_order(input: PaperOrderIocInput) -> Any:
         return await ctx.run_kit(
             tool="lighter_paper_ioc_order",
-            script="paper.py",
+            script="paper_margin.py",
             args=[
-                "order",
                 "ioc",
                 input.symbol,
                 "--side",

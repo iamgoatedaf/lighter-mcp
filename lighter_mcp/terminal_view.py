@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from decimal import Decimal
 
-from .terminal_account import numeric, pnl
+from .terminal_account import money, numeric, pnl
 
 
 @dataclass
@@ -203,6 +203,14 @@ def draw_desk(screen, targets, feed, account, symbol, mode, host, receipt, style
     put(screen, 0, w - len(badge) - 2, badge, styles.ink | curses.A_BOLD)
     put(screen, 1, 0, "─" * (w - 1), styles.line)
     wide = w >= 120 and h >= 21
+    if not wide:
+        put(
+            screen,
+            1,
+            1,
+            f" Available {money(account.available)} USDC   Equity {money(account.equity)} USDC ",
+            styles.ink,
+        )
     ticket = w - 27 if wide else w
     split = ticket - min(42, max(27, ticket // 3))
     capacity = min(4, max(1, len(account.rows)), max(1, (h - 17) // 3))
@@ -248,16 +256,15 @@ def draw_desk(screen, targets, feed, account, symbol, mode, host, receipt, style
         button(
             screen, targets, 5, w - len(lev_value) - 6, f"G {lev_value}", ord("g"), styles.control
         )
-        for y, side, title in ((7, "bids", "Best bid"), (8, "asks", "Best ask")):
-            levels = feed.book.get(side) or []
-            quote = str(levels[0]["price"]) if levels else "—"
+        for y, title, value in ((7, "Available", account.available), (8, "Equity", account.equity)):
+            amount = f"{money(value)} USDC"
             put(screen, y, x, title, styles.muted)
             put(
                 screen,
                 y,
-                x + field_width - len(quote),
-                quote,
-                styles.up if side == "bids" else styles.down,
+                max(x + len(title) + 1, x + field_width - len(amount)),
+                amount,
+                styles.ink,
             )
         button(
             screen, targets, 10, x, "B   Buy / Long".center(field_width - 2), ord("b"), styles.buy
@@ -314,7 +321,13 @@ def draw_desk(screen, targets, feed, account, symbol, mode, host, receipt, style
             (styles.down if amount < 0 else styles.up) if amount is not None else styles.muted,
         )
     if not visible:
-        put(screen, stop + 2, 2, account.message or "No open positions", styles.muted)
+        put(
+            screen,
+            stop + 2,
+            2,
+            account.message or account.liquidation or "No open positions",
+            styles.muted,
+        )
     elif w >= 92:
         put(screen, stop, w - 22, " ~ midpoint estimate ", styles.muted)
     put(screen, h - 4, 1, receipt or (account.message if visible else ""), styles.ink)
